@@ -1,0 +1,239 @@
+package com.example
+
+import android.content.Context
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.AnnotationSyncEngine
+import com.example.data.BroadcastSessionHub
+import com.example.model.BroadcastStatus
+import com.example.model.DrawingTool
+import com.example.model.NormalizedPoint
+import com.example.model.SignalingProtocol
+import com.example.model.StreamQualityConfig
+import com.example.model.StrokeAuthor
+import com.example.model.SystemNavKey
+import com.example.model.WsProtocolMessage
+import com.example.server.LanSignalingServer
+import com.example.server.WebRtcSignalingBridge
+import com.example.service.SystemOverlayManager
+import com.example.ui.theme.EkranCastTheme
+import java.net.HttpURLConnection
+import java.net.URL
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowSettings
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class ExampleRobolectricTest {
+
+  @get:Rule
+  val composeTestRule = createComposeRule()
+
+  @Before
+  fun setUp() {
+    BroadcastSessionHub.syncEngine.clearAll()
+    BroadcastSessionHub.setStatus(BroadcastStatus.READY)
+    BroadcastSessionHub.setAppInForeground(true)
+    BroadcastSessionHub.setEphemeralMode(false)
+    BroadcastSessionHub.updateLocalIp("192.168.1.42")
+    ShadowSettings.setCanDrawOverlays(false)
+  }
+
+  @Test
+  fun `app name matches EkranCast`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    val appName = context.getString(R.string.app_name)
+    assertEquals("EkranCast", appName)
+  }
+
+  @Test
+  fun `signaling protocol encodes and decodes ephemeral strokes and webrtc messages`() {
+    val startMsg = WsProtocolMessage.StrokeStart(
+      id = "s1",
+      author = StrokeAuthor.BROWSER,
+      tool = DrawingTool.HIGHLIGHTER,
+      colorHex = "#00E5FF",
+      normalizedWidth = 0.008f,
+      point = NormalizedPoint(0.25f, 0.75f),
+      ephemeral = true,
+    )
+    val raw = SignalingProtocol.encode(startMsg)
+    val decoded = SignalingProtocol.decode(raw) as WsProtocolMessage.StrokeStart
+    assertEquals("s1", decoded.id)
+    assertEquals(StrokeAuthor.BROWSER, decoded.author)
+    assertEquals(DrawingTool.HIGHLIGHTER, decoded.tool)
+    assertEquals("#00E5FF", decoded.colorHex)
+    assertTrue(decoded.ephemeral)
+    assertEquals(0.25f, decoded.point.x, 0.0001f)
+    assertEquals(0.75f, decoded.point.y, 0.0001f)
+
+    // Verify remote tap, swipe, and global navigation protocol messages
+    val tap = WsProtocolMessage.RemoteTap(NormalizedPoint(0.4f, 0.6f))
+    val decodedTap = SignalingProtocol.decode(SignalingProtocol.encode(tap)) as WsProtocolMessage.RemoteTap
+    assertEquals(0.4f, decodedTap.point.x, 0.0001f)
+    assertEquals(0.6f, decodedTap.point.y, 0.0001f)
+
+    val swipe = WsProtocolMessage.RemoteSwipe(
+      points = listOf(NormalizedPoint(0.5f, 0.8f), NormalizedPoint(0.5f, 0.2f)),
+      durationMs = 240L,
+    )
+    val decodedSwipe = SignalingProtocol.decode(SignalingProtocol.encode(swipe)) as WsProtocolMessage.RemoteSwipe
+    assertEquals(2, decodedSwipe.points.size)
+    assertEquals(240L, decodedSwipe.durationMs)
+
+    val nav = WsProtocolMessage.RemoteNavAction(SystemNavKey.HOME)
+    val decodedNav = SignalingProtocol.decode(SignalingProtocol.encode(nav)) as WsProtocolMessage.RemoteNavAction
+    assertEquals(SystemNavKey.HOME, decodedNav.action)
+
+    val qualityUpdate = WsProtocolMessage.StreamQualityUpdate(
+      StreamQualityConfig(resolutionScalePercent = 50, fps = 24, qualityPercent = 55)
+    )
+    val decodedQuality = SignalingProtocol.decode(SignalingProtocol.encode(qualityUpdate)) as WsProtocolMessage.StreamQualityUpdate
+    assertEquals(50, decodedQuality.config.resolutionScalePercent)
+    assertEquals(24, decodedQuality.config.fps)
+    assertEquals(55, decodedQuality.config.qualityPercent)
+    assertTrue(decodedQuality.config.maxBitrateBps < StreamQualityConfig(100, 60, 100).maxBitrateBps)
+  }
+
+  @Test
+  fun `ephemeral strokes hold fade smoothly and prune while permanent strokes remain`() {
+    val engine = AnnotationSyncEngine()
+    val t0 = 10_000L
+
+    engine.startStroke(
+      id = "perm_1",
+      author = StrokeAuthor.TABLET,
+      tool = DrawingTool.PEN,
+      colorHex = "#FF3B5C",
+      normalizedWidth = 0.006f,
+      startPoint = NormalizedPoint(0.1f, 0.1f),
+      ephemeral = false,
+    )
+    engine.finishStroke("perm_1", completedAtMillis = t0)
+
+    engine.startStroke(
+      id = "eph_1",
+      author = StrokeAuthor.BROWSER,
+      tool = DrawingTool.PEN,
+      colorHex = "#00E5FF",
+      normalizedWidth = 0.006f,
+      startPoint = NormalizedPoint(0.5f, 0.5f),
+      ephemeral = true,
+    )
+    engine.finishStroke("eph_1", completedAtMillis = t0)
+
+    val ephStroke = engine.strokes.value.first { it.id == "eph_1" }
+    // During hold period (1500ms) opacity is 1.0
+    assertEquals(1.0f, AnnotationSyncEngine.computeEphemeralOpacity(ephStroke, t0 + 1500L), 0.01f)
+    // Mid-fade (2200ms + 500ms = 2700ms) opacity is ~0.5
+    assertEquals(0.5f, AnnotationSyncEngine.computeEphemeralOpacity(ephStroke, t0 + 2700L), 0.02f)
+    // Expired (3300ms) opacity is 0.0 and stroke is pruned
+    assertEquals(0.0f, AnnotationSyncEngine.computeEphemeralOpacity(ephStroke, t0 + 3300L), 0.001f)
+
+    val pruned = engine.pruneExpiredEphemeralStrokes(t0 + 3300L)
+    assertEquals(listOf("eph_1"), pruned)
+    assertEquals(1, engine.strokes.value.size)
+    assertEquals("perm_1", engine.strokes.value.first().id)
+  }
+
+  @Test
+  fun `system overlay attaches when broadcast is live and app enters background`() {
+    val context = ApplicationProvider.getApplicationContext<Context>()
+    ShadowSettings.setCanDrawOverlays(true)
+
+    val overlayManager = SystemOverlayManager(context)
+    try {
+      overlayManager.startObserving()
+      BroadcastSessionHub.setStatus(BroadcastStatus.LIVE)
+      BroadcastSessionHub.setAppInForeground(true)
+      shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertFalse(overlayManager.isOverlayAttached)
+
+      // Simulate user switching to another app on the tablet
+      BroadcastSessionHub.setAppInForeground(false)
+      shadowOf(android.os.Looper.getMainLooper()).idle()
+      // Both full-screen ink window and floating control bubble window attach
+      assertTrue(overlayManager.isOverlayAttached)
+
+      // Toggle interactive draw mode over other apps
+      BroadcastSessionHub.setOverlayInteractiveDraw(true)
+      shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertTrue(BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw)
+
+      // Simulate user returning to EkranCast studio screen
+      BroadcastSessionHub.setAppInForeground(true)
+      shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertFalse(overlayManager.isOverlayAttached)
+    } finally {
+      overlayManager.release()
+    }
+  }
+
+  @Test
+  fun `embedded LAN server serves WebRTC HTML viewer with ephemeral toggle`() {
+    val engine = AnnotationSyncEngine()
+    val noOpBridge = object : WebRtcSignalingBridge {
+      override fun onClientReady(clientId: String, sendToClient: (WsProtocolMessage) -> Unit) = Unit
+      override fun onClientAnswer(clientId: String, sdp: String) = Unit
+      override fun onClientIceCandidate(
+        clientId: String,
+        sdpMid: String?,
+        sdpMLineIndex: Int,
+        candidate: String,
+      ) = Unit
+      override fun onClientDisconnected(clientId: String) = Unit
+    }
+
+    val server = LanSignalingServer(engine, noOpBridge)
+    try {
+      val port = server.start(preferredPort = 18082)
+      val htmlConn = URL("http://127.0.0.1:$port/").openConnection() as HttpURLConnection
+      assertEquals(200, htmlConn.responseCode)
+      val html = htmlConn.inputStream.bufferedReader().readText()
+      assertTrue(html.contains("btnEphemeral"))
+      assertTrue(html.contains("btnTouch"))
+      assertTrue(html.contains("remote_swipe"))
+      assertTrue(html.contains("inkCanvas"))
+    } finally {
+      server.release()
+    }
+  }
+
+  @Test
+  fun `studio UI toggles ephemeral mode and displays overlay and accessibility prompts`() {
+    composeTestRule.setContent {
+      EkranCastTheme {
+        BroadcastStudioRoute()
+      }
+    }
+    composeTestRule.waitForIdle()
+
+    composeTestRule.onNodeWithTag("broadcast_control_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("grant_overlay_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("grant_accessibility_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("preset_ultra_fast_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    assertEquals(50, BroadcastSessionHub.streamQuality.value.resolutionScalePercent)
+    assertEquals(50, BroadcastSessionHub.streamQuality.value.qualityPercent)
+
+    assertFalse(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
+    composeTestRule.onNodeWithTag("tool_ephemeral_button").performClick()
+    composeTestRule.waitForIdle()
+    assertTrue(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
+  }
+}
+
+

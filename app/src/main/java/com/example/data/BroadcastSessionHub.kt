@@ -1,0 +1,259 @@
+package com.example.data
+
+import android.content.Context
+import com.example.model.BroadcastState
+import com.example.model.BroadcastStatus
+import com.example.model.DrawingTool
+import com.example.model.SharedBrushSettings
+import com.example.model.StreamQualityConfig
+import com.example.model.WsProtocolMessage
+import com.example.server.LanSignalingServer
+import com.example.service.RemoteTouchAccessibilityService
+import com.example.service.ScreenBroadcastService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+object BroadcastSessionHub {
+  val syncEngine = AnnotationSyncEngine()
+  val lanServer = LanSignalingServer(syncEngine)
+
+  private val hubScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  @Volatile
+  private var cloudBridgeClientInstance: CloudBridgeClient? = null
+
+  private val _broadcastState = MutableStateFlow(BroadcastState())
+  val broadcastState: StateFlow<BroadcastState> = _broadcastState.asStateFlow()
+
+  private val _brushSettings = MutableStateFlow(SharedBrushSettings())
+  val brushSettings: StateFlow<SharedBrushSettings> = _brushSettings.asStateFlow()
+
+  private val _streamQuality = MutableStateFlow(StreamQualityConfig())
+  val streamQuality: StateFlow<StreamQualityConfig> = _streamQuality.asStateFlow()
+
+  private val _isAppInForeground = MutableStateFlow(true)
+  val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()
+
+  private val _hasOverlayPermission = MutableStateFlow(false)
+  val hasOverlayPermission: StateFlow<Boolean> = _hasOverlayPermission.asStateFlow()
+
+  private val _isAccessibilityEnabled = MutableStateFlow(false)
+  val isAccessibilityEnabled: StateFlow<Boolean> = _isAccessibilityEnabled.asStateFlow()
+
+  private val _hasAudioRecordPermission = MutableStateFlow(false)
+  val hasAudioRecordPermission: StateFlow<Boolean> = _hasAudioRecordPermission.asStateFlow()
+
+  private val _isAudioStreamEnabled = MutableStateFlow(false)
+  val isAudioStreamEnabled: StateFlow<Boolean> = _isAudioStreamEnabled.asStateFlow()
+
+  private val _isFloatingButtonHidden = MutableStateFlow(false)
+  val isFloatingButtonHidden: StateFlow<Boolean> = _isFloatingButtonHidden.asStateFlow()
+
+  private val _cloudBridgeState = MutableStateFlow(CloudBridgeUiState())
+  val cloudBridgeState: StateFlow<CloudBridgeUiState> = _cloudBridgeState.asStateFlow()
+
+  fun initCloudBridge(context: Context): CloudBridgeClient {
+    val existing = cloudBridgeClientInstance
+    if (existing != null) return existing
+    return synchronized(this) {
+      val again = cloudBridgeClientInstance
+      if (again != null) {
+        again
+      } else {
+        val created = CloudBridgeClient(context.applicationContext)
+        cloudBridgeClientInstance = created
+        hubScope.launch {
+          created.uiState.collect { state ->
+            _cloudBridgeState.value = state
+          }
+        }
+        created
+      }
+    }
+  }
+
+  fun getCloudBridgeClient(): CloudBridgeClient? = cloudBridgeClientInstance
+
+  fun onLanServerStateChanged() {
+    cloudBridgeClientInstance?.notifyServerStateChanged()
+  }
+
+  fun ensureLanServerStartedAsync(preferredPort: Int = 8080) {
+    hubScope.launch {
+      runCatching {
+        lanServer.ensureStarted(preferredPort)
+      }
+    }
+  }
+
+  fun updateLocalIp(ip: String?) {
+    _broadcastState.update { it.copy(localIp = ip) }
+  }
+
+  fun updatePort(port: Int) {
+    _broadcastState.update { it.copy(port = port) }
+    onLanServerStateChanged()
+  }
+
+  fun setStatus(status: BroadcastStatus, errorMessage: String? = null) {
+    if (status == BroadcastStatus.READY) {
+      _isAudioStreamEnabled.value = false
+    }
+    if (status == BroadcastStatus.READY || status == BroadcastStatus.STARTING) {
+      _isFloatingButtonHidden.value = false
+    }
+    _broadcastState.update { current ->
+      current.copy(
+        status = status,
+        errorMessage = errorMessage,
+        isAudioStreamEnabled = if (status == BroadcastStatus.READY) false else current.isAudioStreamEnabled,
+      )
+    }
+    if (status != BroadcastStatus.LIVE) {
+      _brushSettings.update { it.copy(isOverlayInteractiveDraw = false) }
+    }
+  }
+
+  fun setFloatingButtonHidden(hidden: Boolean) {
+    _isFloatingButtonHidden.value = hidden
+    if (hidden && _brushSettings.value.isOverlayInteractiveDraw) {
+      _brushSettings.update { it.copy(isOverlayInteractiveDraw = false) }
+    }
+  }
+
+  fun setHasAudioRecordPermission(granted: Boolean) {
+    _hasAudioRecordPermission.value = granted
+  }
+
+  fun setAudioStreamEnabled(enabled: Boolean) {
+    _isAudioStreamEnabled.value = enabled
+    _broadcastState.update { it.copy(isAudioStreamEnabled = enabled) }
+  }
+
+  fun handleRemoteAudioStreamRequest(desiredEnabled: Boolean): WsProtocolMessage.AudioStreamStatus {
+    if (!desiredEnabled) {
+      setAudioStreamEnabled(false)
+      return WsProtocolMessage.AudioStreamStatus(enabled = false)
+    }
+    if (android.os.Build.VERSION.SDK_INT in 1 until android.os.Build.VERSION_CODES.Q) {
+      setAudioStreamEnabled(false)
+      return WsProtocolMessage.AudioStreamStatus(enabled = false, reason = "unsupported")
+    }
+    if (!_hasAudioRecordPermission.value) {
+      setAudioStreamEnabled(false)
+      return WsProtocolMessage.AudioStreamStatus(enabled = false, reason = "permission_required")
+    }
+    setAudioStreamEnabled(true)
+    return WsProtocolMessage.AudioStreamStatus(enabled = true)
+  }
+
+  fun requestStopBroadcastFromRemote() {
+    ScreenBroadcastService.stopActiveBroadcast()
+    setStatus(BroadcastStatus.READY)
+  }
+
+  fun updateConnectedViewers(count: Int) {
+    _broadcastState.update { current ->
+      current.copy(
+        connectedViewers = count.coerceAtLeast(0),
+        latencyMs = if (count <= 0) null else current.latencyMs,
+      )
+    }
+  }
+
+  fun updateLatencyMs(rttMs: Int?) {
+    if (rttMs != null && rttMs in 0..5000) {
+      _broadcastState.update { it.copy(latencyMs = rttMs) }
+    }
+  }
+
+  fun setAppInForeground(inForeground: Boolean) {
+    _isAppInForeground.value = inForeground
+  }
+
+  fun setHasOverlayPermission(granted: Boolean) {
+    _hasOverlayPermission.value = granted
+  }
+
+  fun setAccessibilityEnabled(enabled: Boolean) {
+    _isAccessibilityEnabled.value = enabled
+  }
+
+  fun selectTool(tool: DrawingTool) {
+    _brushSettings.update { it.copy(selectedTool = tool) }
+  }
+
+  fun selectColorHex(hex: String) {
+    val formatted = if (hex.startsWith("#")) hex.uppercase() else "#${hex.uppercase()}"
+    _brushSettings.update { current ->
+      current.copy(
+        selectedColorHex = formatted,
+        selectedTool = if (current.selectedTool == DrawingTool.ERASER) {
+          DrawingTool.PEN
+        } else {
+          current.selectedTool
+        },
+      )
+    }
+  }
+
+  fun setStrokeScale(scale: Float) {
+    _brushSettings.update { it.copy(strokeScale = scale.coerceIn(2f, 18f)) }
+  }
+
+  fun setEphemeralMode(ephemeral: Boolean) {
+    _brushSettings.update { it.copy(isEphemeralMode = ephemeral) }
+  }
+
+  fun setOverlayInteractiveDraw(interactive: Boolean) {
+    _brushSettings.update { it.copy(isOverlayInteractiveDraw = interactive) }
+  }
+
+  fun updateStreamQuality(config: StreamQualityConfig) {
+    _streamQuality.value = config.sanitized()
+  }
+
+  fun setResolutionScalePercent(scalePercent: Int) {
+    _streamQuality.update { it.copy(resolutionScalePercent = scalePercent).sanitized() }
+  }
+
+  fun setStreamFps(fps: Int) {
+    _streamQuality.update { it.copy(fps = fps).sanitized() }
+  }
+
+  fun setQualityPercent(qualityPercent: Int) {
+    _streamQuality.update { it.copy(qualityPercent = qualityPercent).sanitized() }
+  }
+
+  fun handleRemoteControlMessage(msg: WsProtocolMessage): Boolean {
+    val service = RemoteTouchAccessibilityService.activeInstance ?: return false
+    if (_brushSettings.value.isOverlayInteractiveDraw) {
+      setOverlayInteractiveDraw(false)
+    }
+    return when (msg) {
+      is WsProtocolMessage.RemoteTap -> service.performTap(msg.point)
+      is WsProtocolMessage.RemoteLongPress -> service.performLongPress(msg.point)
+      is WsProtocolMessage.RemoteSwipe -> service.performSwipe(msg.points, msg.durationMs)
+      is WsProtocolMessage.RemoteTouchStream -> service.performTouchStream(
+        phase = msg.phase,
+        point = msg.point,
+        startPoint = msg.startPoint,
+      )
+      is WsProtocolMessage.RemotePinch -> service.performPinch(
+        finger1Start = msg.finger1Start,
+        finger1End = msg.finger1End,
+        finger2Start = msg.finger2Start,
+        finger2End = msg.finger2End,
+        durationMs = msg.durationMs,
+      )
+      is WsProtocolMessage.RemoteNavAction -> service.performSystemNav(msg.action)
+      else -> false
+    }
+  }
+}

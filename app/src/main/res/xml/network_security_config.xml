@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Yerel ağdaki şifresiz bağlantılar bugünkü gibi serbest kalır. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+    <!-- Okul ağı trafiği kendi sertifikasıyla açar; cihaza kurulu kullanıcı sertifikasına yalnızca bu alan için güvenilir. -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">caqlayan.com.tr</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

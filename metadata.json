@@ -1,0 +1,6 @@
+{
+  "name": "EkranCast",
+  "description": "Yerel ağ üzerinden WebRTC ile düşük gecikmeli tablet ekran paylaşımı ve tarayıcı ile çift yönlü canlı çizim uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
