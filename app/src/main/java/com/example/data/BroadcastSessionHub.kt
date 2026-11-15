@@ -138,6 +138,14 @@ object BroadcastSessionHub {
     }
   }
 
+  /** Tabletteki kalem katmani ekranda mi? Aciksa tahtanin cizgileri tablette cizilir ve videoya girer. */
+  private val _isInkMirrorActive = MutableStateFlow(false)
+  val isInkMirrorActive: StateFlow<Boolean> = _isInkMirrorActive.asStateFlow()
+
+  fun setInkMirrorActive(active: Boolean) {
+    _isInkMirrorActive.value = active
+  }
+
   fun setTabletScreenOn(on: Boolean) {
     _isTabletScreenOn.value = on
   }

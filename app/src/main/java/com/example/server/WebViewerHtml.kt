@@ -1666,6 +1666,7 @@ object WebViewerHtml {
           case 'stroke_set':
           case 'stroke_erase':
           case 'canvas_clear':
+          case 'ink_mirror':
           case 'layer_clear': {
             ink.onMessage(msg);
             break;

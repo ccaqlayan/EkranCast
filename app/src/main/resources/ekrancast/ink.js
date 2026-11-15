@@ -30,6 +30,12 @@
   var ERASER_SIZES = [14, 28, 52];
   var STORAGE_KEY = 'ekrancast.kalem.v1';
   var SHAPES = ['LINE', 'ARROW', 'RECT', 'ELLIPSE'];
+  /*
+   * Devir: tahta, bitmis cizginin yerel kopyasini kaldirir ve videodaki (tabletin cizdigi) kopyaya birakir.
+   * Fosforlu icin her zaman acik (iki yari saydam kopya ust uste koyulasir). Kalem icin kapali: net yerel
+   * kopya kalir. Videodaki kopya yerel kopyanin altindan tasarsa bunu true yapmak yeterlidir.
+   */
+  var PEN_HANDOFF = false;
 
   function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
   function newId() { return 'b_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8); }
@@ -85,6 +91,7 @@
     var mode = 'screen';          // screen | white | black
     var clearArmedUntil = 0;
     var hoverEraser = null;
+    var mirrorOn = false;         // tablet tahta cizgilerini kendi ekranina ciziyor mu (videoda var mi)
 
     var state = {
       tool: 'PEN',
@@ -154,8 +161,30 @@
       if (s.layer) return true;
       if (frozenAt && s.t0 >= frozenAt) return true;
       if (s.author !== 'BROWSER') return false;
-      if (s.tool === 'HIGHLIGHTER' && s.done && (!s.handoffAt || now >= s.handoffAt)) return false;
+      if (usesHandoff(s) && s.done && (!s.handoffAt || now >= s.handoffAt)) return false;
       return true;
+    }
+    /** Bu cizgi bitince videodaki kopyaya devredilir mi? Tablet cizgileri yansitmiyorsa hicbir cizgi devredilmez. */
+    function usesHandoff(s) {
+      if (s.layer || !mirrorOn || frozenAt) return false;
+      return s.tool === 'HIGHLIGHTER' || PEN_HANDOFF;
+    }
+    function setMirror(on) {
+      on = !!on;
+      if (on === mirrorOn) return;
+      mirrorOn = on;
+      var now = performance.now();
+      if (on) {
+        // Yansitma yeni acildi: devredilecek cizgiler video kopyasi gelene kadar ust tuvalde kalir.
+        strokes.forEach(function (s) {
+          if (!s.layer && s.done && !s.ephemeral && s.author === 'BROWSER' && usesHandoff(s)) {
+            s.handoffAt = now + handoffDelay();
+            liveSet.add(s.id);
+          }
+        });
+      }
+      baseDirty = true;
+      kick();
     }
     function belongsOnBase(s, now) {
       return s.done && !s.ephemeral && !liveSet.has(s.id) && drawnLocally(s, now);
@@ -234,8 +263,10 @@
       return Math.max(0, 1 - (el - HOLD_MS) / FADE_MS);
     }
 
+    var baseDraws = 0;
     function redrawBase() {
       baseDirty = false;
+      baseDraws++;
       bctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
       bctx.clearRect(0, 0, W, H);
       var now = performance.now();
@@ -558,7 +589,7 @@
       if (!send({ type: 'stroke_end', id: s.id })) s.synced = false;
       if (s.ephemeral) return;                       // ust tuvalde solup silinir
       pushHistory({ add: [s], remove: [] });
-      if (!s.layer && s.tool === 'HIGHLIGHTER' && !frozenAt) {
+      if (usesHandoff(s)) {
         s.handoffAt = now + handoffDelay();           // video kopyasi gelene kadar ust tuvalde kalir
         return;
       }
@@ -645,7 +676,7 @@
     function addFinishedStroke(s) {
       strokes.set(s.id, s);
       sendStrokeSet(s);
-      if (!s.layer && s.tool === 'HIGHLIGHTER' && !frozenAt) {
+      if (usesHandoff(s)) {
         s.handoffAt = performance.now() + handoffDelay();
         liveSet.add(s.id);
       } else {
@@ -868,7 +899,7 @@
         s.bb = null;
         strokes.set(s.id, s);
         sendStrokeSet(s);
-        if (!s.layer && s.tool === 'HIGHLIGHTER' && !frozenAt) {
+        if (usesHandoff(s)) {
           s.handoffAt = performance.now() + handoffDelay();
           liveSet.add(s.id);
         }
@@ -946,7 +977,7 @@
     function finishRemote(s, now) {
       s.done = true;
       if (s.ephemeral) { s.completedAt = now; return; }
-      if (!s.layer && s.tool === 'HIGHLIGHTER') {
+      if (usesHandoff(s)) {
         s.handoffAt = now + handoffDelay();
         return;
       }
@@ -1047,7 +1078,7 @@
           noteLayer(s.layer);
           strokes.set(s.id, s);
           liveSet.delete(s.id);
-          if (!s.layer && s.tool === 'HIGHLIGHTER') {
+          if (usesHandoff(s)) {
             s.handoffAt = now + handoffDelay();
             liveSet.add(s.id);
           } else if (existed) {
@@ -1064,6 +1095,10 @@
             baseDirty = true;
             kick();
           }
+          return true;
+        }
+        case 'ink_mirror': {
+          setMirror(msg.on === true);
           return true;
         }
         case 'canvas_clear':
@@ -1083,11 +1118,13 @@
     /* ---------- Boyut, modlar, sayfalar ---------- */
 
     function resize(cssW, cssH) {
-      W = Math.max(1, cssW);
-      H = Math.max(1, cssH);
+      var nw = Math.max(1, cssW), nh = Math.max(1, cssH);
       var dpr = window.devicePixelRatio || 1;
-      pxScale = Math.min(dpr, Math.sqrt(MAX_CANVAS_PIXELS / (W * H)));
-      if (!(pxScale > 0)) pxScale = 1;
+      var ns = Math.min(dpr, Math.sqrt(MAX_CANVAS_PIXELS / (nw * nh)));
+      if (!(ns > 0)) ns = 1;
+      // Boyut degismediyse hicbir sey yapma: bu islev canli yayinda saniyede birkac kez cagrilir.
+      if (nw === W && nh === H && ns === pxScale) return;
+      W = nw; H = nh; pxScale = ns;
       [top, base, deps.freezeCanvas].forEach(function (cv) {
         if (!cv) return;
         var w = Math.max(1, Math.round(W * pxScale)), h = Math.max(1, Math.round(H * pxScale));
@@ -1507,7 +1544,7 @@
       closePopovers: closePopovers,
       isBusy: function () { return live.size > 0; },
       debugState: function () {
-        return { strokes: strokes.size, live: live.size, liveSet: liveSet.size, mode: mode, page: pageIdx, pages: pages.length, undo: undoStack.length, redo: redoStack.length, tool: state.tool };
+        return { mirror: mirrorOn, baseDraws: baseDraws, strokes: strokes.size, live: live.size, liveSet: liveSet.size, mode: mode, page: pageIdx, pages: pages.length, undo: undoStack.length, redo: redoStack.length, tool: state.tool };
       }
     };
   }

@@ -112,6 +112,9 @@ sealed interface WsProtocolMessage {
 
   // Tablet Physical Screen State (on: true/false)
   data class TabletScreenState(val on: Boolean) : WsProtocolMessage
+
+  /** Tabletteki kalem katmani gorunur mu (tahta cizgileri videoya giriyor mu)? */
+  data class InkMirrorState(val on: Boolean) : WsProtocolMessage
 }
 
 object SignalingProtocol {
@@ -306,6 +309,10 @@ object SignalingProtocol {
         obj.put("type", "audio_frame")
         obj.put("sr", message.sampleRate)
         obj.put("pcm", message.base64Pcm)
+      }
+      is WsProtocolMessage.InkMirrorState -> {
+        obj.put("type", "ink_mirror")
+        obj.put("on", message.on)
       }
       is WsProtocolMessage.TabletScreenState -> {
         obj.put("type", "tablet_screen")

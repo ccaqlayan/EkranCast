@@ -67,6 +67,7 @@ class LanSignalingServer(
   private var broadcastStatusJob: Job? = null
   private var audioStatusJob: Job? = null
   private var tabletScreenJob: Job? = null
+  private var inkMirrorJob: Job? = null
   private val inFlightAudioSends = ConcurrentHashMap<String, Boolean>()
 
   var boundPort: Int = 8080
@@ -120,6 +121,9 @@ class LanSignalingServer(
         session.sendText(SignalingProtocol.encode(qualityMsg))
         session.sendText(SignalingProtocol.encode(audioMsg))
         session.sendText(SignalingProtocol.encode(tabletScreenMsg))
+        session.sendText(
+          SignalingProtocol.encode(WsProtocolMessage.InkMirrorState(BroadcastSessionHub.isInkMirrorActive.value))
+        )
       }
 
       // If signalingBridge is active, also trigger onClientReady so WebRTC negotiation begins
@@ -419,6 +423,18 @@ class LanSignalingServer(
       }
     }
 
+    inkMirrorJob?.cancel()
+    inkMirrorJob = serverScope.launch {
+      BroadcastSessionHub.isInkMirrorActive.collect { active ->
+        val encoded = SignalingProtocol.encode(WsProtocolMessage.InkMirrorState(on = active))
+        for ((_, session) in sessions) {
+          launch {
+            runCatching { session.sendText(encoded) }
+          }
+        }
+      }
+    }
+
     tabletScreenJob?.cancel()
     tabletScreenJob = serverScope.launch {
       BroadcastSessionHub.isTabletScreenOn.collect { screenOn ->
@@ -459,6 +475,8 @@ class LanSignalingServer(
     audioStatusJob = null
     tabletScreenJob?.cancel()
     tabletScreenJob = null
+    inkMirrorJob?.cancel()
+    inkMirrorJob = null
     inFlightAudioSends.clear()
     sessions.clear()
     BroadcastSessionHub.updateConnectedViewers(0)

@@ -438,6 +438,7 @@ class SystemOverlayManager(
       bubbleContainer = paletteView
       bubbleLayoutParams = if (paletteView != null) bubbleParams else null
       isAttached = true
+      BroadcastSessionHub.setInkMirrorActive(true)
       return
     }
 
@@ -486,6 +487,7 @@ class SystemOverlayManager(
         bubbleContainer = fallbackPaletteView
         bubbleLayoutParams = if (fallbackPaletteView != null) bubbleParams else null
         isAttached = true
+        BroadcastSessionHub.setInkMirrorActive(true)
       } else {
         removeSingleTrackedViewOnMainThread(fallbackCanvasView)
         if (fallbackPaletteView != null) {
@@ -974,6 +976,7 @@ class SystemOverlayManager(
    */
   private fun detachInteractiveOverlayWindowsOnMainThread() {
     isAttached = false
+    BroadcastSessionHub.setInkMirrorActive(false)
     isMagnetizedToDismiss = false
     inkCanvasView?.let { removeSingleTrackedViewOnMainThread(it) }
     bubbleContainer?.let { removeSingleTrackedViewOnMainThread(it) }
@@ -988,6 +991,7 @@ class SystemOverlayManager(
 
   private fun detachOverlayWindowsOnMainThread() {
     isAttached = false
+    BroadcastSessionHub.setInkMirrorActive(false)
     isMagnetizedToDismiss = false
     removeAllTrackedViewsOnMainThread()
     inkCanvasView = null
