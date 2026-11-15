@@ -67,9 +67,9 @@
   function create(deps) {
     var top = deps.canvas;
     var base = deps.baseCanvas;
-    var tctx = null;
-    try { tctx = top.getContext('2d', { desynchronized: true }); } catch (_) { tctx = null; }
-    if (!tctx) tctx = top.getContext('2d');
+    // Not: { desynchronized: true } kullanilmaz. Chrome bu tuvali ayri bir ekran katmanina koyuyor ve
+    // altindaki video (tablet goruntusu) bir sey ustune acilana kadar siyah kaliyordu.
+    var tctx = top.getContext('2d');
     var bctx = base.getContext('2d');
 
     var W = 1, H = 1, pxScale = 1;
@@ -330,7 +330,6 @@
       live.forEach(function (c) {
         more = true;
         if (c.type === 'free') {
-          drawFreeTail(c);
           if (!c.snapChecked && state.smartShape && c.s.tool === 'PEN' && !c.s.ephemeral &&
               now - c.holdSince >= SNAP_HOLD_MS) {
             c.snapChecked = true;
@@ -365,30 +364,6 @@
       tctx.beginPath();
       tctx.arc(x, y, r, 0, Math.PI * 2);
       tctx.fill();
-      tctx.stroke();
-      tctx.restore();
-    }
-
-    function drawFreeTail(c) {
-      // Suzulmus son nokta ile kalemin gercek ucu arasindaki boslugu ve tahmini noktalari gecici cizer.
-      var s = c.s;
-      var pts = s.points;
-      if (!pts.length || !c.tip) return;
-      var last = pts[pts.length - 1];
-      var hl = s.tool === 'HIGHLIGHTER';
-      if (hl) return; // yari saydam cizgide ek parca ust uste binip koyulasir
-      tctx.save();
-      tctx.lineCap = 'round';
-      tctx.lineJoin = 'round';
-      tctx.strokeStyle = s.colorHex;
-      tctx.globalAlpha = 1;
-      tctx.lineWidth = Math.max(1.2, strokeBaseWidth(s) * (last.p || 1));
-      tctx.beginPath();
-      tctx.moveTo(last.x * W, last.y * H);
-      tctx.lineTo(c.tip.x, c.tip.y);
-      if (c.predicted) {
-        for (var i = 0; i < c.predicted.length; i++) tctx.lineTo(c.predicted[i].x, c.predicted[i].y);
-      }
       tctx.stroke();
       tctx.restore();
     }
@@ -466,12 +441,14 @@
       liveSet.add(s.id);
       var c = {
         type: 'free', pointerType: e.pointerType, s: s,
-        fx: new OneEuro(1.6, 0.012), fy: new OneEuro(1.6, 0.012),
+        // Fare ve kalem titremez: suzulmez (gecikme olmaz). Kizilotesi/kapasitif dokunmada hafif suzgec.
+        fx: e.pointerType === 'touch' ? new OneEuro(2.4, 0.04) : null,
+        fy: e.pointerType === 'touch' ? new OneEuro(2.4, 0.04) : null,
         lx: p.x, ly: p.y, lt: e.timeStamp || now, vp: 1,
-        pending: [], tip: p, predicted: null,
+        pending: [], tip: p,
         pathLen: 0, holdX: p.x, holdY: p.y, holdSince: now, snapChecked: false
       };
-      c.fx.filter(p.x, c.lt); c.fy.filter(p.y, c.lt);
+      if (c.fx) { c.fx.filter(p.x, c.lt); c.fy.filter(p.y, c.lt); }
       live.set(e.pointerId, c);
       if (!send({
         type: 'stroke_start', id: s.id, author: 'BROWSER', tool: s.tool, colorHex: s.colorHex,
@@ -492,8 +469,8 @@
       var raw = evPx(ev);
       var t = ev.timeStamp || performance.now();
       c.tip = raw;
-      var fx = c.fx.filter(raw.x, t);
-      var fy = c.fy.filter(raw.y, t);
+      var fx = c.fx ? c.fx.filter(raw.x, t) : raw.x;
+      var fy = c.fy ? c.fy.filter(raw.y, t) : raw.y;
 
       var hd = Math.hypot(raw.x - c.holdX, raw.y - c.holdY);
       if (hd > SNAP_SLOP_PX) {
@@ -537,14 +514,10 @@
       }
       if (c.type === 'free') {
         // pointerrawupdate destekleniyorsa serbest cizim noktalarini yalnizca oradan al (cift nokta olmasin).
-        if (hasRawUpdate && !fromRaw) {
-          if (e.getPredictedEvents) c.predicted = e.getPredictedEvents().map(evPx);
-          return;
-        }
+        if (hasRawUpdate && !fromRaw) return;
         var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
         if (!evs || !evs.length) evs = [e];
         for (var i = 0; i < evs.length; i++) addFreePoint(c, evs[i]);
-        if (!fromRaw && e.getPredictedEvents) c.predicted = e.getPredictedEvents().map(evPx);
       } else if (c.type === 'shape') {
         if (!c.fixed) c.b = evPx(e);
       } else if (c.type === 'erase') {
