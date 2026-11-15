@@ -115,6 +115,8 @@ class MainActivity : ComponentActivity() {
 
   private fun handleIncomingIntent(intent: Intent?) {
     if (intent?.action == ACTION_RESUME_BROADCAST) {
+      // Uygulama arkadayken one cagrildiysa, izin verilince kullanici kaldigi uygulamaya geri donsun.
+      returnToBackgroundAfterResume = !BroadcastSessionHub.isAppInForeground.value
       resumeIntentTrigger.value = System.currentTimeMillis()
     }
   }
@@ -173,6 +175,10 @@ class MainActivity : ComponentActivity() {
   companion object {
     const val ACTION_RESUME_BROADCAST = "com.example.action.RESUME_BROADCAST"
 
+    /** Kilit acilinca yayin kendiliginden surduruldugunde, izin sonrasi uygulama yeniden arkaya alinir. */
+    @Volatile
+    var returnToBackgroundAfterResume: Boolean = false
+
     fun createResumeBroadcastIntent(context: Context): Intent {
       return Intent(context, MainActivity::class.java).apply {
         action = ACTION_RESUME_BROADCAST
@@ -230,23 +236,73 @@ fun BroadcastStudioRoute(
     val data: Intent? = result.data
     if (result.resultCode == Activity.RESULT_OK && data != null) {
       viewModel.startBroadcastWithPermission(data)
+      if (MainActivity.returnToBackgroundAfterResume) {
+        MainActivity.returnToBackgroundAfterResume = false
+        (context as? Activity)?.moveTaskToBack(true)
+      }
     } else {
+      MainActivity.returnToBackgroundAfterResume = false
       viewModel.onProjectionPermissionDenied(
         context.getString(R.string.error_projection_denied)
       )
     }
   }
 
+  var lastProjectionPromptAtMs by remember { mutableStateOf(0L) }
   fun launchMediaProjectionPrompt() {
+    lastProjectionPromptAtMs = android.os.SystemClock.elapsedRealtime()
     val manager = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-    projectionLauncher.launch(manager.createScreenCaptureIntent())
+    // Android 14+: "tek uygulama / tum ekran" secicisi cikmasin, dogrudan tum ekran onayi sorulsun (tek dokunus).
+    val captureIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      manager.createScreenCaptureIntent(
+        android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()
+      )
+    } else {
+      manager.createScreenCaptureIntent()
+    }
+    projectionLauncher.launch(captureIntent)
+  }
+
+  // Kilit acilinca (yayin PAUSED iken uygulama one gelince) onay penceresi kendiliginden acilir.
+  // Her duraklama icin yalnizca bir kez denenir; kullanici vazgecerse "Yayini Surdur" dugmesi kalir.
+  var autoResumePromptedForPause by remember { mutableStateOf(false) }
+  fun tryAutoResumePrompt() {
+    if (broadcastState.status != BroadcastStatus.PAUSED) return
+    if (autoResumePromptedForPause) return
+    val keyguard = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+    if (keyguard?.isKeyguardLocked == true) return
+    val power = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+    if (power?.isInteractive == false) return
+    autoResumePromptedForPause = true
+    launchMediaProjectionPrompt()
+  }
+  LaunchedEffect(broadcastState.status) {
+    if (broadcastState.status != BroadcastStatus.PAUSED) {
+      autoResumePromptedForPause = false
+    }
+  }
+  DisposableEffect(lifecycleOwner, broadcastState.status) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_RESUME) {
+        tryAutoResumePrompt()
+      }
+    }
+    lifecycleOwner.lifecycle.addObserver(observer)
+    onDispose {
+      lifecycleOwner.lifecycle.removeObserver(observer)
+    }
   }
 
   // If launched from notification / unlock overlay with ACTION_RESUME_BROADCAST, immediately prompt MediaProjection
   LaunchedEffect(resumeRequestToken) {
     if (resumeRequestToken > 0L) {
       onConsumeResumeRequest()
-      launchMediaProjectionPrompt()
+      // ON_RESUME az once ayni pencereyi actiysa ikinci kez acma.
+      val sinceLastPrompt = android.os.SystemClock.elapsedRealtime() - lastProjectionPromptAtMs
+      if (lastProjectionPromptAtMs == 0L || sinceLastPrompt > 1500L) {
+        autoResumePromptedForPause = true
+        launchMediaProjectionPrompt()
+      }
     }
   }
 

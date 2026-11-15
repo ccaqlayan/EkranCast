@@ -554,17 +554,23 @@ class ScreenBroadcastService : Service() {
     }
 
     // 2. If user is outside the app and overlay/accessibility is available, show prominent overlay card
+    // 2. Uygulama arkadaysa dogrudan one getir; ekran paylasma onayi kendiliginden acilir (tek dokunus).
+    //    Sistem arka plandan acmayi engellerse 2 sn sonra yedek olarak "Yayini Surdur" karti gosterilir.
     if (!BroadcastSessionHub.isAppInForeground.value) {
-      overlayManager?.showResumePromptOverlay(
-        onResume = {
-          launchResumeBroadcastActivity()
-        },
-        onStop = {
-          shutdownBroadcast(resetToReady = true)
-        },
-      )
-      // Also attempt to bring MainActivity to front directly if OS allows
       launchResumeBroadcastActivity()
+      mainHandler.postDelayed({
+        val stillPaused = BroadcastSessionHub.broadcastState.value.status == BroadcastStatus.PAUSED
+        if (!isShuttingDown && stillPaused && !BroadcastSessionHub.isAppInForeground.value) {
+          overlayManager?.showResumePromptOverlay(
+            onResume = {
+              launchResumeBroadcastActivity()
+            },
+            onStop = {
+              shutdownBroadcast(resetToReady = true)
+            },
+          )
+        }
+      }, 2000L)
     }
   }
 

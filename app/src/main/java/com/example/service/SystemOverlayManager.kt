@@ -182,7 +182,8 @@ class SystemOverlayManager(
 
     mainScope.launch {
       BroadcastSessionHub.syncEngine.strokes.collect { strokes ->
-        val tabletStrokes = strokes.filter { it.author == StrokeAuthor.TABLET }
+        // Ekran ustu katmandaki butun cizgiler (tablet + tahta) tablette gorunur; tahta sayfalari gorunmez.
+        val tabletStrokes = strokes.filter { it.layer.isEmpty() }
         inkCanvasView?.setStrokes(tabletStrokes)
         syncInkWindowGeometryAndFlags(
           interactiveDraw = BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw,
@@ -197,7 +198,7 @@ class SystemOverlayManager(
         bubbleContainer?.bindSettings(settings)
         syncInkWindowGeometryAndFlags(
           interactiveDraw = settings.isOverlayInteractiveDraw,
-          hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.author == StrokeAuthor.TABLET },
+          hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.layer.isEmpty() },
         )
       }
     }
@@ -316,7 +317,7 @@ class SystemOverlayManager(
       if (!isAttached || !overlayAllowed) return@runOnMainThreadBlocking
       val (screenW, screenH) = queryFullDisplayBounds()
       val interactive = BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw
-      val hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.author == StrokeAuthor.TABLET }
+      val hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.layer.isEmpty() }
       val shouldExpandCanvas = interactive || hasStrokes
 
       inkLayoutParams?.let { params ->
@@ -378,7 +379,7 @@ class SystemOverlayManager(
     val (screenW, screenH) = queryFullDisplayBounds()
     val currentSettings = BroadcastSessionHub.brushSettings.value
     val currentTabletStrokes =
-      BroadcastSessionHub.syncEngine.strokes.value.filter { it.author == StrokeAuthor.TABLET }
+      BroadcastSessionHub.syncEngine.strokes.value.filter { it.layer.isEmpty() }
     val isButtonHidden = BroadcastSessionHub.isFloatingButtonHidden.value
 
     if (isButtonHidden && currentSettings.isOverlayInteractiveDraw) {
@@ -1333,6 +1334,8 @@ private class DismissTargetOverlayView(context: Context) : LinearLayout(context)
 /**
  * Full-screen hardware-accelerated transparent canvas view rendered over other apps.
  */
+private const val BOARD_STROKE_WIDTH_FACTOR = 0.82f
+
 private class FullScreenInkOverlayView(context: Context) : View(context) {
 
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1350,7 +1353,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
   private var activeOverlayStrokeId: String? = null
 
   fun setStrokes(updated: List<AnnotationStroke>) {
-    strokes = updated.filter { it.author == StrokeAuthor.TABLET }
+    strokes = updated.filter { it.layer.isEmpty() }
     postInvalidateOnAnimation()
   }
 
@@ -1371,6 +1374,9 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
     for (stroke in strokes) {
       val pts = stroke.points
       if (pts.isEmpty()) continue
+      val isBoardStroke = stroke.author == StrokeAuthor.BROWSER
+      // Tahtanin fosforlu cizgisi bitmeden cizilmez: tahta kendi kopyasini gosterirken ustune binip koyulasmasin.
+      if (isBoardStroke && stroke.tool == DrawingTool.HIGHLIGHTER && stroke.completedAtMillis == null) continue
 
       val fadeFactor = AnnotationSyncEngine.computeEphemeralOpacity(stroke, now)
       if (stroke.ephemeral) {
@@ -1388,7 +1394,10 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
       if (effectiveAlpha <= 1) continue
 
       val baseWidthPx = (stroke.normalizedWidth * minDim).coerceAtLeast(3f)
-      val renderWidth = if (stroke.tool == DrawingTool.HIGHLIGHTER) baseWidthPx * 2.4f else baseWidthPx
+      // Tahtanin kalem cizgisi tablette biraz ince cizilir: tahtadaki net kopya, videodaki kopyayi tamamen ortsun.
+      val boardShrink = if (isBoardStroke && stroke.tool != DrawingTool.HIGHLIGHTER) BOARD_STROKE_WIDTH_FACTOR else 1f
+      val renderWidth =
+        if (stroke.tool == DrawingTool.HIGHLIGHTER) baseWidthPx * 2.4f else baseWidthPx * boardShrink
 
       if (pts.size == 1) {
         val pScale = if (stroke.tool == DrawingTool.HIGHLIGHTER) 1f else pts[0].pressure
@@ -1427,6 +1436,14 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
             prevY = midY
             prevP = curP
           }
+        } else if (stroke.kind == "poly") {
+          reusablePath.reset()
+          reusablePath.moveTo(pts[0].x * w, pts[0].y * h)
+          for (i in 1 until pts.size) {
+            reusablePath.lineTo(pts[i].x * w, pts[i].y * h)
+          }
+          strokePaint.strokeWidth = renderWidth
+          canvas.drawPath(reusablePath, strokePaint)
         } else {
           reusablePath.reset()
           reusablePath.moveTo(pts[0].x * w, pts[0].y * h)
@@ -1465,7 +1482,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
         val pt = NormalizedPoint(event.x / w, event.y / h, pressure).clamped()
         if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
           finishActiveStrokeIfNeeded()
-          BroadcastSessionHub.syncEngine.eraseAt(pt, onlyAuthor = StrokeAuthor.TABLET)
+          BroadcastSessionHub.syncEngine.eraseAt(pt)
         } else {
           startOverlayStroke(pt)
         }
@@ -1483,7 +1500,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
           ).clamped()
           if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
             finishActiveStrokeIfNeeded()
-            BroadcastSessionHub.syncEngine.eraseAt(hPt, onlyAuthor = StrokeAuthor.TABLET)
+            BroadcastSessionHub.syncEngine.eraseAt(hPt)
           } else {
             val currentId = activeOverlayStrokeId
             if (currentId == null) {
@@ -1497,7 +1514,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
         val pt = NormalizedPoint(event.x / w, event.y / h, pressure).clamped()
         if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
           finishActiveStrokeIfNeeded()
-          BroadcastSessionHub.syncEngine.eraseAt(pt, onlyAuthor = StrokeAuthor.TABLET)
+          BroadcastSessionHub.syncEngine.eraseAt(pt)
         } else {
           val currentId = activeOverlayStrokeId
           if (currentId == null) {

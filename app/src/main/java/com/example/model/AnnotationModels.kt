@@ -38,6 +38,10 @@ data class AnnotationStroke(
   val points: List<NormalizedPoint>,
   val ephemeral: Boolean = false,
   val completedAtMillis: Long? = null,
+  /** "" = tablet ekraninin ustu (iki tarafta da gorunur). Dolu ise yalnizca tahtadaki sayfaya aittir; tablette cizilmez. */
+  val layer: String = "",
+  /** "" = serbest cizgi (yumusatilir). "poly" = duz kirik cizgi (sekiller); kose yuvarlatilmaz. */
+  val kind: String = "",
 )
 
 data class SharedBrushSettings(

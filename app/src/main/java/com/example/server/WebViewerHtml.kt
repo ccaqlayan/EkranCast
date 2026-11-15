@@ -2,7 +2,24 @@ package com.example.server
 
 object WebViewerHtml {
 
-  fun buildHtml(): String = """
+  private fun res(name: String): String =
+    WebViewerHtml::class.java.getResourceAsStream("/ekrancast/" + name)
+      ?.bufferedReader(Charsets.UTF_8)
+      ?.use { it.readText() }
+      ?: error("EkranCast kaynak dosyasi bulunamadi: " + name)
+
+  /** Kalem motoru (ink.js), arac cubugu ve stilleri src/main/resources/ekrancast altindadir. */
+  private val cachedHtml: String by lazy {
+    template()
+      .replace("/*__INK_CSS__*/", res("ink.css"))
+      .replace("<!--__INK_TOOLBAR__-->", res("ink_toolbar.html"))
+      .replace("<!--__INK_POPOVERS__-->", res("ink_popovers.html"))
+      .replace("/*__INK_JS__*/", res("ink.js"))
+  }
+
+  fun buildHtml(): String = cachedHtml
+
+  private fun template(): String = """
 <!DOCTYPE html>
 <html lang="tr">
 <head>
@@ -423,6 +440,7 @@ object WebViewerHtml {
     #qualityPanel input[type="range"] {
       width: 100%;
     }
+/*__INK_CSS__*/
   </style>
 </head>
 <body>
@@ -488,6 +506,9 @@ object WebViewerHtml {
     <div id="stageArea">
       <div id="videoContainer" style="width: 960px; height: 600px;">
         <video id="remoteVideo" autoplay playsinline muted></video>
+        <canvas id="freezeCanvas"></canvas>
+        <div id="boardBg"></div>
+        <canvas id="inkBase"></canvas>
         <canvas id="inkCanvas"></canvas>
         <div id="emptyOverlay">
           <div class="standby-card" id="standbyCard">
@@ -511,48 +532,14 @@ object WebViewerHtml {
     <div class="toolbar" id="mainToolbar">
       <div class="drag-handle" id="toolbarDragHandle" title="Paneli Taşı (Sağa/Sola Taşıyınca Dikey Olur)">⠿</div>
 
-      <button class="tool-btn" data-tool="TOUCH" id="btnTouch" title="Tableti Dokunmatik Olarak Kontrol Et">🖱 Dokunmatik</button>
-      <button class="tool-btn nav-btn" id="btnNavBack" title="Geri Tuşu">◁ Geri</button>
-      <button class="tool-btn nav-btn" id="btnNavHome" title="Ana Ekran">○ Ana</button>
-      <button class="tool-btn nav-btn" id="btnNavRecents" title="Son Uygulamalar">▢ Son</button>
-
-      <div class="divider"></div>
-
-      <button class="tool-btn active" data-tool="PEN" id="btnPen">✒ Kalem</button>
-      <button class="tool-btn" data-tool="HIGHLIGHTER" id="btnHighlighter">🖍 Fosforlu</button>
-      <button class="tool-btn" data-tool="ERASER" id="btnEraser">⌫ Silgi</button>
-      <button class="tool-btn" id="btnEphemeral" title="Geçici / Kendiliğinden Solan Çizim Modu">📌 Kalıcı</button>
-
-      <div class="divider"></div>
-
-      <div class="swatches" id="swatchRow">
-        <div class="swatch active" data-color="#FF3B5C" style="background:#FF3B5C" title="Sinyal Kırmızı"></div>
-        <div class="swatch" data-color="#1D4ED8" style="background:#1D4ED8" title="Koyu Mavi"></div>
-        <div class="swatch" data-color="#00E5FF" style="background:#00E5FF" title="Elektrik Mavi"></div>
-        <div class="swatch" data-color="#FACC15" style="background:#FACC15" title="Fosforlu Sarı"></div>
-        <div class="swatch" data-color="#10B981" style="background:#10B981" title="Zümrüt Yeşil"></div>
-        <div class="swatch" data-color="#FB923C" style="background:#FB923C" title="Canlı Turuncu"></div>
-        <div class="swatch" data-color="#FFFFFF" style="background:#FFFFFF" title="Saf Beyaz"></div>
-        <input type="color" id="customColor" value="#FF3B5C" title="Özel Renk Seçici" />
-      </div>
-
-      <div class="divider"></div>
-
-      <div class="width-group">
-        <span>Kalınlık</span>
-        <input type="range" id="strokeScale" min="2" max="18" value="5" />
-      </div>
-
-      <div class="divider"></div>
-
-      <button class="tool-btn" id="btnUndo" title="Geri Al (Ctrl+Z)">↶ Geri Al</button>
-      <button class="tool-btn danger" id="btnClear" title="Tüm Çizimleri Temizle">🗑 Temizle</button>
-      <button class="tool-btn" id="btnToolbarAudioToggle" title="Tablet Video/Medya Sesini Tahtaya Aktar">🔇 Ses</button>
-      <button class="tool-btn stop-live-btn" id="btnToolbarStopBroadcast" title="Tablet Ekran Yayınını Durdur">⏹ Durdur</button>
-      <button class="tool-btn nav-btn" id="btnHideToolbar" title="Araç Panelini Gizle">▾ Gizle</button>
+<!--__INK_TOOLBAR__-->
     </div>
   </div>
 
+<!--__INK_POPOVERS__-->
+  <script>
+/*__INK_JS__*/
+  </script>
   <script>
     (() => {
       const HOLD_MS = 2200;
@@ -563,7 +550,6 @@ object WebViewerHtml {
       const stageArea = document.getElementById('stageArea');
       const videoContainer = document.getElementById('videoContainer');
       const canvas = document.getElementById('inkCanvas');
-      const ctx = canvas.getContext('2d');
       const emptyOverlay = document.getElementById('emptyOverlay');
       const connBadge = document.getElementById('connBadge');
       const connText = document.getElementById('connText');
@@ -599,7 +585,6 @@ object WebViewerHtml {
       let animLoopRunning = false;
       let remoteTouchEnabled = false;
 
-      const strokes = new Map();
       const touchRipples = [];
       let touchDragTrail = [];
 
@@ -625,6 +610,23 @@ object WebViewerHtml {
       let lastPinchSentAt = 0;
       const activeTouchPointers = new Map();
       let lastWheelDispatchAt = 0;
+
+      // Kalem motoru: cizim, silgi, sekiller, geri al/yinele, tahta sayfalari (resources/ekrancast/ink.js).
+      const ink = window.EkranInk.create({
+        canvas: canvas,
+        baseCanvas: document.getElementById('inkBase'),
+        freezeCanvas: document.getElementById('freezeCanvas'),
+        boardBg: document.getElementById('boardBg'),
+        video: video,
+        toolbar: mainToolbar,
+        sendJson: (payload) => sendJson(payload),
+        showToast: (text) => showToast(text),
+        isOnline: () => !!ws && ws.readyState === WebSocket.OPEN,
+        getRtt: () => lastRttMs,
+        drawFx: (c, w, h, now) => drawTouchFx(c, w, h, now),
+        isTouchMode: () => currentTool === 'TOUCH',
+        onDrawToolSelected: () => selectToolMode('DRAW')
+      });
 
       // Draggable & Auto-Vertical Morphing Toolbar State
       let toolbarCustomPos = null; // { left, top }
@@ -919,11 +921,7 @@ object WebViewerHtml {
         videoContainer.style.width = Math.round(targetW) + 'px';
         videoContainer.style.height = Math.round(targetH) + 'px';
 
-        const dpr = window.devicePixelRatio || 1;
-        canvas.width = Math.max(1, Math.round(targetW * dpr));
-        canvas.height = Math.max(1, Math.round(targetH * dpr));
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        renderStrokes();
+        ink.resize(Math.round(targetW), Math.round(targetH));
 
         if (toolbarCustomPos && !mainToolbar.classList.contains('hidden-dock')) {
           updateToolbarOrientationAndClamp(toolbarCustomPos.centerX, toolbarCustomPos.left, toolbarCustomPos.top);
@@ -955,160 +953,46 @@ object WebViewerHtml {
       video.addEventListener('timeupdate', onVideoDimensionsReady);
       video.addEventListener('resize', onVideoDimensionsReady);
 
-      function computeEphemeralFactor(stroke, now) {
-        if (!stroke.ephemeral || !stroke.completedAt) return 1.0;
-        const elapsed = now - stroke.completedAt;
-        if (elapsed <= HOLD_MS) return 1.0;
-        if (elapsed >= TOTAL_EPHEMERAL_MS) return 0.0;
-        return Math.max(0, 1 - (elapsed - HOLD_MS) / FADE_MS);
-      }
-
-      function ensureAnimationLoop() {
-        if (animLoopRunning) return;
-        animLoopRunning = true;
-        function step() {
-          let needsMoreFrames = false;
-          const now = performance.now();
-
-          for (const [id, s] of strokes.entries()) {
-            if (s.ephemeral) {
-              if (s.completedAt && (now - s.completedAt) >= TOTAL_EPHEMERAL_MS) {
-                strokes.delete(id);
-              } else {
-                needsMoreFrames = true;
-              }
-            }
-          }
-
-          for (let i = touchRipples.length - 1; i >= 0; i--) {
-            if (now - touchRipples[i].startedAt >= 420) {
-              touchRipples.splice(i, 1);
-            } else {
-              needsMoreFrames = true;
-            }
-          }
-
-          for (let i = touchDragTrail.length - 1; i >= 0; i--) {
-            if (now - (touchDragTrail[i].ts || 0) >= 240) {
-              touchDragTrail.splice(i, 1);
-            }
-          }
-          if (touchDragTrail.length > 0) needsMoreFrames = true;
-
-          renderStrokes();
-          if (needsMoreFrames) {
-            requestAnimationFrame(step);
-          } else {
-            animLoopRunning = false;
-          }
+      // Dokunmatik kontrol geri bildirimi (dalga ve surukleme izi); kalem motorunun ust tuvaline cizilir.
+      function drawTouchFx(c, w, h, now) {
+        for (let i = touchRipples.length - 1; i >= 0; i--) {
+          if (now - touchRipples[i].startedAt >= 420) touchRipples.splice(i, 1);
         }
-        requestAnimationFrame(step);
-      }
-
-      function renderStrokes() {
-        const w = videoContainer.clientWidth;
-        const h = videoContainer.clientHeight;
-        ctx.clearRect(0, 0, w, h);
-        const minDim = Math.min(w, h);
-        const now = performance.now();
-
-        for (const stroke of strokes.values()) {
-          if ((stroke.author || 'TABLET') === 'TABLET') continue;
-          const pts = stroke.points;
-          if (!pts || pts.length === 0) continue;
-
-          const fadeFactor = computeEphemeralFactor(stroke, now);
-          if (fadeFactor <= 0.005) continue;
-
-          ctx.save();
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.strokeStyle = stroke.colorHex || '#FF3B5C';
-          ctx.fillStyle = stroke.colorHex || '#FF3B5C';
-          const baseWidth = Math.max(2, (stroke.normalizedWidth || 0.005) * minDim);
-          const isHighlighter = stroke.tool === 'HIGHLIGHTER';
-
-          if (isHighlighter) {
-            ctx.globalAlpha = 0.36 * fadeFactor;
-            ctx.lineWidth = baseWidth * 2.4;
-          } else {
-            ctx.globalAlpha = 1.0 * fadeFactor;
-            ctx.lineWidth = baseWidth;
-          }
-
-          if (pts.length === 1) {
-            const pScale = isHighlighter ? 1.0 : (pts[0].p || 1.0);
-            ctx.beginPath();
-            ctx.arc(pts[0].x * w, pts[0].y * h, (ctx.lineWidth * pScale) / 2, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            const hasPressureVariation = !isHighlighter && pts.some(pt => Math.abs((pt.p || 1.0) - 1.0) > 0.03);
-            if (hasPressureVariation) {
-              let prevX = pts[0].x * w;
-              let prevY = pts[0].y * h;
-              let prevP = pts[0].p || 1.0;
-              for (let i = 1; i < pts.length; i++) {
-                const curX = pts[i].x * w;
-                const curY = pts[i].y * h;
-                const curP = pts[i].p || 1.0;
-                const midX = (i < pts.length - 1) ? ((pts[i].x + pts[i + 1].x) * 0.5) * w : curX;
-                const midY = (i < pts.length - 1) ? ((pts[i].y + pts[i + 1].y) * 0.5) * h : curY;
-                const segP = Math.max(0.22, Math.min(1.8, (prevP + curP) * 0.5));
-                ctx.lineWidth = Math.max(1.5, baseWidth * segP);
-                ctx.beginPath();
-                ctx.moveTo(prevX, prevY);
-                ctx.quadraticCurveTo(curX, curY, midX, midY);
-                ctx.stroke();
-                prevX = midX;
-                prevY = midY;
-                prevP = curP;
-              }
-            } else {
-              ctx.beginPath();
-              ctx.moveTo(pts[0].x * w, pts[0].y * h);
-              for (let i = 1; i < pts.length - 1; i++) {
-                const midX = ((pts[i].x + pts[i + 1].x) / 2) * w;
-                const midY = ((pts[i].y + pts[i + 1].y) / 2) * h;
-                ctx.quadraticCurveTo(pts[i].x * w, pts[i].y * h, midX, midY);
-              }
-              const last = pts[pts.length - 1];
-              ctx.lineTo(last.x * w, last.y * h);
-              ctx.stroke();
-            }
-          }
-          ctx.restore();
+        for (let i = touchDragTrail.length - 1; i >= 0; i--) {
+          if (now - (touchDragTrail[i].ts || 0) >= 240) touchDragTrail.splice(i, 1);
         }
-
         if (touchDragTrail.length > 1) {
-          ctx.save();
-          ctx.strokeStyle = '#10B981';
-          ctx.globalAlpha = 0.65;
-          ctx.lineWidth = 3.5;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
-          ctx.setLineDash([6, 6]);
-          ctx.beginPath();
-          ctx.moveTo(touchDragTrail[0].x * w, touchDragTrail[0].y * h);
+          c.save();
+          c.strokeStyle = '#10B981';
+          c.globalAlpha = 0.65;
+          c.lineWidth = 3.5;
+          c.lineCap = 'round';
+          c.lineJoin = 'round';
+          c.setLineDash([6, 6]);
+          c.beginPath();
+          c.moveTo(touchDragTrail[0].x * w, touchDragTrail[0].y * h);
           for (let i = 1; i < touchDragTrail.length; i++) {
-            ctx.lineTo(touchDragTrail[i].x * w, touchDragTrail[i].y * h);
+            c.lineTo(touchDragTrail[i].x * w, touchDragTrail[i].y * h);
           }
-          ctx.stroke();
-          ctx.restore();
+          c.stroke();
+          c.restore();
         }
-
         for (const r of touchRipples) {
           const progress = Math.min(1, (now - r.startedAt) / 420);
-          const radius = 8 + progress * 26;
-          ctx.save();
-          ctx.strokeStyle = r.color;
-          ctx.globalAlpha = (1 - progress) * 0.85;
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(r.x * w, r.y * h, radius, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.restore();
+          c.save();
+          c.strokeStyle = r.color;
+          c.globalAlpha = (1 - progress) * 0.85;
+          c.lineWidth = 2.5;
+          c.beginPath();
+          c.arc(r.x * w, r.y * h, 8 + progress * 26, 0, Math.PI * 2);
+          c.stroke();
+          c.restore();
         }
+        return touchRipples.length > 0 || touchDragTrail.length > 0;
       }
+
+      function ensureAnimationLoop() { ink.requestRender(); }
+      function renderStrokes() { ink.requestRender(); }
 
       function getNormalizedPoint(evt) {
         const rect = canvas.getBoundingClientRect();
@@ -1131,30 +1015,6 @@ object WebViewerHtml {
         if (lenSq <= 1e-8) return Math.hypot(p.x - a.x, p.y - a.y);
         const t = Math.min(1, Math.max(0, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
         return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
-      }
-
-      function eraseLocalAt(pt) {
-        let changed = false;
-        for (const [id, s] of strokes.entries()) {
-          if ((s.author || 'TABLET') !== 'BROWSER') continue;
-          const pts = s.points;
-          if (!pts || pts.length === 0) continue;
-          const radius = Math.max(0.022, (s.normalizedWidth || 0.005) * 0.8);
-          let hit = false;
-          if (pts.length === 1) {
-            hit = Math.hypot(pts[0].x - pt.x, pts[0].y - pt.y) <= radius;
-          } else {
-            for (let i = 0; i < pts.length - 1; i++) {
-              if (distToSegment(pt, pts[i], pts[i + 1]) <= radius) { hit = true; break; }
-            }
-          }
-          if (hit) {
-            strokes.delete(id);
-            sendJson({ type: 'stroke_erase', id });
-            changed = true;
-          }
-        }
-        if (changed) renderStrokes();
       }
 
       function decimatePoints(pts, maxCount) {
@@ -1233,41 +1093,7 @@ object WebViewerHtml {
           return;
         }
 
-        isPointerDown = true;
-        if (currentTool === 'ERASER' || isPenEraserButton(e)) {
-          eraseLocalAt(pt);
-          return;
-        }
-
-        const id = 'b_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
-        activeStrokeId = id;
-        const normWidth = widthSliderValue / 900;
-        const stroke = {
-          id,
-          author: 'BROWSER',
-          tool: currentTool,
-          colorHex: currentColor,
-          normalizedWidth: normWidth,
-          ephemeral: isEphemeralMode,
-          completedAt: null,
-          points: [{ x: pt.x, y: pt.y, p: pt.p }]
-        };
-        strokes.set(id, stroke);
-        renderStrokes();
-        if (isEphemeralMode) ensureAnimationLoop();
-
-        sendJson({
-          type: 'stroke_start',
-          id,
-          author: 'BROWSER',
-          tool: currentTool,
-          colorHex: currentColor,
-          normalizedWidth: normWidth,
-          ephemeral: isEphemeralMode,
-          x: pt.x,
-          y: pt.y,
-          p: pt.p
-        });
+        ink.pointerDown(e);
       });
 
       canvas.addEventListener('pointermove', (e) => {
@@ -1406,28 +1232,7 @@ object WebViewerHtml {
           return;
         }
 
-        if (!isPointerDown) return;
-
-        const forceEraser = isPenEraserButton(e);
-        const events = e.getCoalescedEvents ? e.getCoalescedEvents() : [e];
-        for (const ev of events) {
-          const pt = getNormalizedPoint(ev);
-          if (currentTool === 'ERASER' || forceEraser) {
-            if (activeStrokeId) {
-              sendJson({ type: 'stroke_end', id: activeStrokeId });
-              activeStrokeId = null;
-            }
-            eraseLocalAt(pt);
-          } else if (activeStrokeId && strokes.has(activeStrokeId)) {
-            const s = strokes.get(activeStrokeId);
-            const last = s.points[s.points.length - 1];
-            if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 0.0007) {
-              s.points.push({ x: pt.x, y: pt.y, p: pt.p });
-              sendJson({ type: 'stroke_point', id: activeStrokeId, x: pt.x, y: pt.y, p: pt.p });
-            }
-          }
-        }
-        if (currentTool !== 'ERASER' && !forceEraser) renderStrokes();
+        ink.pointerMove(e);
       });
 
       function endPointer(e) {
@@ -1482,18 +1287,7 @@ object WebViewerHtml {
           return;
         }
 
-        if (!isPointerDown) return;
-        isPointerDown = false;
-
-        if (activeStrokeId) {
-          const s = strokes.get(activeStrokeId);
-          if (s && s.ephemeral) {
-            s.completedAt = performance.now();
-            ensureAnimationLoop();
-          }
-          sendJson({ type: 'stroke_end', id: activeStrokeId });
-          activeStrokeId = null;
-        }
+        if (e) ink.pointerUp(e); else ink.cancelAll();
       }
       canvas.addEventListener('pointerup', endPointer);
       canvas.addEventListener('pointercancel', endPointer);
@@ -1547,24 +1341,21 @@ object WebViewerHtml {
         });
       }, { passive: false });
 
+      // Yalnizca "Dokunmatik" modu burada yonetilir; cizim araclarini kalem motoru yonetir.
       function selectToolMode(toolName) {
         currentTool = toolName;
-        document.querySelectorAll('[data-tool]').forEach(b => {
-          b.classList.remove('active');
-          b.classList.remove('touch-active');
-        });
-        const btn = document.querySelector('[data-tool="' + toolName + '"]');
-        if (btn) {
-          btn.classList.add(toolName === 'TOUCH' ? 'touch-active' : 'active');
-        }
-        if (toolName === 'TOUCH') {
-          canvas.classList.add('touch-mode');
+        const isTouch = toolName === 'TOUCH';
+        const touchBtn = document.getElementById('btnTouch');
+        if (touchBtn) touchBtn.classList.toggle('touch-active', isTouch);
+        canvas.classList.toggle('touch-mode', isTouch);
+        if (isTouch) {
+          ink.cancelAll();
+          ink.closePopovers();
           if (!remoteTouchEnabled) {
             showToast('Uzaktan dokunma için tablette EkranCast içinden Erişilebilirlik iznini açın.');
           }
-        } else {
-          canvas.classList.remove('touch-mode');
         }
+        ink.refreshUi();
       }
 
       document.querySelectorAll('[data-tool]').forEach(btn => {
@@ -1579,51 +1370,6 @@ object WebViewerHtml {
       });
       document.getElementById('btnNavRecents').addEventListener('click', () => {
         sendJson({ type: 'remote_nav', action: 'RECENTS' });
-      });
-
-      btnEphemeral.addEventListener('click', () => {
-        isEphemeralMode = !isEphemeralMode;
-        if (isEphemeralMode) {
-          btnEphemeral.classList.add('ephemeral-active');
-          btnEphemeral.textContent = '⏱ Geçici (3sn)';
-        } else {
-          btnEphemeral.classList.remove('ephemeral-active');
-          btnEphemeral.textContent = '📌 Kalıcı';
-        }
-      });
-
-      document.querySelectorAll('.swatch').forEach(sw => {
-        sw.addEventListener('click', () => {
-          currentColor = sw.dataset.color;
-          document.getElementById('customColor').value = currentColor;
-          document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
-          sw.classList.add('active');
-          if (currentTool === 'ERASER' || currentTool === 'TOUCH') {
-            selectToolMode('PEN');
-          }
-        });
-      });
-
-      document.getElementById('customColor').addEventListener('input', (e) => {
-        currentColor = e.target.value;
-        document.querySelectorAll('.swatch').forEach(s => s.classList.remove('active'));
-        if (currentTool === 'ERASER' || currentTool === 'TOUCH') {
-          selectToolMode('PEN');
-        }
-      });
-
-      document.getElementById('strokeScale').addEventListener('input', (e) => {
-        widthSliderValue = Number(e.target.value);
-      });
-
-      document.getElementById('btnUndo').addEventListener('click', () => {
-        sendJson({ type: 'stroke_undo' });
-      });
-
-      document.getElementById('btnClear').addEventListener('click', () => {
-        strokes.clear();
-        renderStrokes();
-        sendJson({ type: 'canvas_clear' });
       });
 
       function triggerRemoteStopBroadcast() {
@@ -1676,7 +1422,8 @@ object WebViewerHtml {
         }
         if (btnToolbarAudioToggle) {
           btnToolbarAudioToggle.classList.toggle('touch-active', isAudioStreamEnabled);
-          btnToolbarAudioToggle.textContent = isAudioStreamEnabled ? '🔊 Ses Açık' : '🔇 Ses';
+          const audioLabel = btnToolbarAudioToggle.querySelector('.tl');
+          if (audioLabel) audioLabel.textContent = isAudioStreamEnabled ? 'Ses Açık' : 'Ses';
         }
       }
 
@@ -1911,64 +1658,16 @@ object WebViewerHtml {
             applyBroadcastStatusUi(currentBroadcastStatus);
             break;
           }
-          case 'canvas_snapshot': {
-            strokes.clear();
-            let anyEphemeral = false;
-            if (Array.isArray(msg.strokes)) {
-              const now = performance.now();
-              for (const s of msg.strokes) {
-                s.author = s.author || 'TABLET';
-                if (s.ephemeral) {
-                  s.completedAt = now;
-                  anyEphemeral = true;
-                }
-                strokes.set(s.id, s);
-              }
-            }
-            renderStrokes();
-            if (anyEphemeral) ensureAnimationLoop();
-            break;
-          }
-          case 'stroke_start': {
-            strokes.set(msg.id, {
-              id: msg.id,
-              author: msg.author || 'TABLET',
-              tool: msg.tool || 'PEN',
-              colorHex: msg.colorHex || '#FF3B5C',
-              normalizedWidth: msg.normalizedWidth || 0.005,
-              ephemeral: Boolean(msg.ephemeral),
-              completedAt: null,
-              points: [{ x: msg.x, y: ptY(msg), p: typeof msg.p === 'number' ? msg.p : 1.0 }]
-            });
-            renderStrokes();
-            if (msg.ephemeral) ensureAnimationLoop();
-            break;
-          }
-          case 'stroke_point': {
-            const s = strokes.get(msg.id);
-            if (s) {
-              s.points.push({ x: msg.x, y: msg.y, p: typeof msg.p === 'number' ? msg.p : 1.0 });
-              renderStrokes();
-            }
-            break;
-          }
-          case 'stroke_end': {
-            const s = strokes.get(msg.id);
-            if (s && s.ephemeral) {
-              s.completedAt = performance.now();
-              ensureAnimationLoop();
-            }
-            break;
-          }
-          case 'stroke_erase': {
-            if (strokes.delete(msg.id)) {
-              renderStrokes();
-            }
-            break;
-          }
-          case 'canvas_clear': {
-            strokes.clear();
-            renderStrokes();
+          case 'canvas_snapshot':
+          case 'stroke_start':
+          case 'stroke_point':
+          case 'stroke_points':
+          case 'stroke_end':
+          case 'stroke_set':
+          case 'stroke_erase':
+          case 'canvas_clear':
+          case 'layer_clear': {
+            ink.onMessage(msg);
             break;
           }
           case 'audio_state': {

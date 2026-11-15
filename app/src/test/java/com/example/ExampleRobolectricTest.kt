@@ -247,6 +247,60 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
     assertTrue(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
   }
+
+  @Test
+  fun boardPenProtocol_batchedPointsStrokeSetAndLayers() {
+    val engine = com.example.data.AnnotationSyncEngine()
+
+    // Tahtadan gelen cizgi: baslangic + toplu noktalar + bitis
+    val start = com.example.model.SignalingProtocol.decode(
+      """{"type":"stroke_start","id":"b_1","author":"BROWSER","tool":"PEN","colorHex":"#E11D48","normalizedWidth":0.005,"x":0.1,"y":0.1,"p":1}"""
+    )!!
+    engine.applyIncomingClientMessage("c1", start)
+    val batch = com.example.model.SignalingProtocol.decode(
+      """{"type":"stroke_points","id":"b_1","pts":[0.2,0.2,1,0.3,0.25,0.9,0.4,0.3,1.1]}"""
+    )!!
+    org.junit.Assert.assertTrue(batch is com.example.model.WsProtocolMessage.StrokePoints)
+    engine.applyIncomingClientMessage("c1", batch)
+    engine.applyIncomingClientMessage("c1", com.example.model.WsProtocolMessage.StrokeEnd("b_1"))
+    val b1 = engine.strokes.value.single()
+    org.junit.Assert.assertEquals(4, b1.points.size)
+    org.junit.Assert.assertEquals("", b1.layer)
+    org.junit.Assert.assertTrue(b1.completedAtMillis != null)
+
+    // Sekil: butun olarak gelir, duz kirik cizgidir
+    val shape = com.example.model.SignalingProtocol.decode(
+      """{"type":"stroke_set","id":"b_2","author":"BROWSER","tool":"PEN","colorHex":"#1D4ED8","normalizedWidth":0.005,"kind":"poly","pts":[0.1,0.1,1,0.5,0.1,1,0.5,0.5,1]}"""
+    )!!
+    engine.applyIncomingClientMessage("c1", shape)
+    org.junit.Assert.assertEquals("poly", engine.strokes.value.first { it.id == "b_2" }.kind)
+
+    // Ayni kimlikle yeniden gelirse yerine konur, sayi artmaz
+    engine.applyIncomingClientMessage("c1", shape)
+    org.junit.Assert.assertEquals(2, engine.strokes.value.size)
+
+    // Beyaz tahta sayfasi cizgisi: tablet silgisi ve tabletin "temizle"si ona dokunmaz
+    val page = com.example.model.SignalingProtocol.decode(
+      """{"type":"stroke_set","id":"b_3","author":"BROWSER","tool":"PEN","colorHex":"#111827","normalizedWidth":0.005,"layer":"p1","pts":[0.5,0.5,1,0.6,0.6,1]}"""
+    )!!
+    engine.applyIncomingClientMessage("c1", page)
+    org.junit.Assert.assertEquals("p1", engine.strokes.value.first { it.id == "b_3" }.layer)
+    engine.eraseAt(com.example.model.NormalizedPoint(0.55f, 0.55f))
+    org.junit.Assert.assertTrue(engine.strokes.value.any { it.id == "b_3" })
+
+    // Tablet silgisi ekran ustu katmandaki tahta cizgisini silebilir (artik tablette de gorunuyor)
+    engine.eraseAt(com.example.model.NormalizedPoint(0.3f, 0.25f))
+    org.junit.Assert.assertTrue(engine.strokes.value.none { it.id == "b_1" })
+
+    engine.clearAll()
+    org.junit.Assert.assertEquals(listOf("b_3"), engine.strokes.value.map { it.id })
+    engine.applyIncomingClientMessage("c1", com.example.model.WsProtocolMessage.LayerClear("p1"))
+    org.junit.Assert.assertTrue(engine.strokes.value.isEmpty())
+
+    // Anlik goruntu katman, tur ve "bitti" bilgisini tasir
+    engine.applyIncomingClientMessage("c1", page)
+    val encoded = com.example.model.SignalingProtocol.encode(com.example.model.WsProtocolMessage.CanvasSnapshot(engine.strokes.value))
+    org.junit.Assert.assertTrue(encoded.contains("\"layer\":\"p1\""))
+    org.junit.Assert.assertTrue(encoded.contains("\"done\":true"))
+  }
 }
-
-

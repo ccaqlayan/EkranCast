@@ -17,3 +17,9 @@ Bu depo hem bu bilgisayardan (Claude Code) hem de Google AI Studio'dan düzenlen
 ## Dokunulmayacaklar
 - `app/build.gradle.kts` içindeki `signingConfigs` ve `signingConfig` satırları (AI Studio için gerekli).
 - `debug.keystore` ve `local.properties` depoya eklenmez (.gitignore'da).
+
+## Tahtadaki izleme sayfası ve kalem
+- İzleme sayfasının iskeleti `app/src/main/java/com/example/server/WebViewerHtml.kt` içindedir (Kotlin metni; içinde `$` kullanılmaz).
+- Kalem motoru, araç çubuğu ve stiller ayrı dosyalardadır: `app/src/main/resources/ekrancast/` (`ink.js`, `ink.css`, `ink_toolbar.html`, `ink_popovers.html`). Sayfa oluşturulurken iskeletteki `__INK_...__` işaretlerinin yerine konur.
+- Çizgi kuralı: ekran üstü katmanda (layer "") tablet bütün çizgileri kendi ekranına çizer; tahta yalnızca kendi kalem çizgilerini ayrıca net olarak çizer (tablet onları biraz ince çizer, altta kalır). Tabletin çizgileri ve bitmiş fosforlu çizgiler tahtada yalnızca videodan görünür. Beyaz/kara tahta sayfaları (layer "p1", "p2"…) tablette çizilmez.
+- `ink.js` değişince derlemeden önce `node --check` ile sözdizimi denetlenir.

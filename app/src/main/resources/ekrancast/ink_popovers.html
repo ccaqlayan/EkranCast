@@ -1,0 +1,83 @@
+
+    <div class="ink-pop" id="inkPop-color">
+      <div class="pop-title">Renk</div>
+      <div class="pop-row swatch-grid"><div class="swatch big" data-ink-color="#111827" style="background:#111827" title="Siyah"></div><div class="swatch big" data-ink-color="#FFFFFF" style="background:#FFFFFF" title="Beyaz"></div><div class="swatch big" data-ink-color="#E11D48" style="background:#E11D48" title="Kırmızı"></div><div class="swatch big" data-ink-color="#1D4ED8" style="background:#1D4ED8" title="Mavi"></div><div class="swatch big" data-ink-color="#16A34A" style="background:#16A34A" title="Yeşil"></div><div class="swatch big" data-ink-color="#FACC15" style="background:#FACC15" title="Sarı"></div><div class="swatch big" data-ink-color="#F97316" style="background:#F97316" title="Turuncu"></div><div class="swatch big" data-ink-color="#9333EA" style="background:#9333EA" title="Mor"></div></div>
+      <div class="pop-row" id="inkRecentBox"><span class="pop-label">Son kullanılan</span><div class="pop-row" id="inkRecentRow"></div></div>
+      <div class="pop-row"><span class="pop-label">Özel renk</span><input type="color" id="customColor" value="#E11D48" title="Özel renk seç" /></div>
+    </div>
+    <div class="ink-pop" id="inkPop-width">
+      <div class="pop-title">Kalınlık</div>
+      <div class="pop-row">
+        <button class="pop-btn wbtn" data-ink-width="0" title="İnce"><span class="wline" style="height:2px"></span><span class="tl">İnce</span></button>
+        <button class="pop-btn wbtn" data-ink-width="1" title="Orta"><span class="wline" style="height:4px"></span><span class="tl">Orta</span></button>
+        <button class="pop-btn wbtn" data-ink-width="2" title="Kalın"><span class="wline" style="height:7px"></span><span class="tl">Kalın</span></button>
+        <button class="pop-btn wbtn" data-ink-width="3" title="Çok kalın"><span class="wline" style="height:11px"></span><span class="tl">Çok Kalın</span></button>
+      </div>
+      <div class="pop-row"><span class="pop-label">İnce ayar</span><input type="range" id="strokeScale" min="2" max="18" value="5" /></div>
+    </div>
+    <div class="ink-pop" id="inkPop-eraser">
+      <div class="pop-title">Silgi</div>
+      <div class="pop-row">
+        <button class="pop-btn" data-ink-eraser-mode="stroke" title="Dokunduğu çizgiyi tümüyle siler"><span class="tl">Çizgiyi Sil</span></button>
+        <button class="pop-btn" data-ink-eraser-mode="area" title="Yalnızca dokunduğu yeri siler"><span class="tl">Dokunduğu Yeri Sil</span></button>
+      </div>
+      <div class="pop-row"><span class="pop-label">Boyut</span>
+        <button class="pop-btn ebtn" data-ink-eraser-size="0" title="Küçük"><span class="edot" style="width:10px;height:10px"></span></button>
+        <button class="pop-btn ebtn" data-ink-eraser-size="1" title="Orta"><span class="edot" style="width:18px;height:18px"></span></button>
+        <button class="pop-btn ebtn" data-ink-eraser-size="2" title="Büyük"><span class="edot" style="width:28px;height:28px"></span></button>
+      </div>
+    </div>
+    <div class="ink-pop" id="inkPop-shape">
+      <div class="pop-title">Şekil</div>
+      <div class="pop-row">
+        <button class="pop-btn" data-ink-shape="LINE"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5"/></svg><span class="tl">Çizgi</span></button>
+        <button class="pop-btn" data-ink-shape="ARROW"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19L19 5M11 5h8v8"/></svg><span class="tl">Ok</span></button>
+        <button class="pop-btn" data-ink-shape="RECT"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="12" rx="1"/></svg><span class="tl">Dikdörtgen</span></button>
+        <button class="pop-btn" data-ink-shape="ELLIPSE"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="12" rx="8.5" ry="6"/></svg><span class="tl">Elips</span></button>
+      </div>
+    </div>
+    <div class="ink-pop" id="inkPop-board">
+      <div class="pop-title">Tahta</div>
+      <div class="pop-row">
+        <button class="pop-btn" data-ink-mode="screen" title="Tablet görüntüsünün üzerine çiz"><span class="tl">Tablet Ekranı</span></button>
+        <button class="pop-btn" data-ink-mode="white"><span class="tl">Beyaz Tahta</span></button>
+        <button class="pop-btn" data-ink-mode="black"><span class="tl">Kara Tahta</span></button>
+      </div>
+      <div class="pop-row" id="inkPatternBox"><span class="pop-label">Zemin</span>
+        <button class="pop-btn" data-ink-pattern="plain"><span class="tl">Düz</span></button>
+        <button class="pop-btn" data-ink-pattern="grid"><span class="tl">Kareli</span></button>
+        <button class="pop-btn" data-ink-pattern="lines"><span class="tl">Çizgili</span></button>
+      </div>
+      <div class="pop-row" id="inkPageBox"><span class="pop-label">Sayfa</span>
+        <button class="pop-btn" id="inkPagePrev" title="Önceki sayfa"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="tl"></span></button>
+        <span class="page-label" id="inkPageLabel">1 / 1</span>
+        <button class="pop-btn" id="inkPageNext" title="Sonraki sayfa"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg><span class="tl"></span></button>
+        <button class="pop-btn" id="inkPageAdd" title="Yeni sayfa ekle"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="tl">Yeni Sayfa</span></button>
+      </div>
+      <div class="pop-row">
+        <button class="pop-btn" id="inkFreezeBtn" title="Tablet görüntüsünü sabitle; üzerine rahatça çiz"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5v14M15 5v14"/></svg><span class="tl">Görüntüyü Dondur</span></button>
+        <button class="pop-btn" id="inkSaveBtn" title="Görünen ekranı resim olarak indir"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="tl">Resim Olarak Kaydet</span></button>
+        <button class="pop-btn" id="inkSaveAllBtn" title="Bütün sayfaları ayrı ayrı indir"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg><span class="tl">Tüm Sayfaları Kaydet</span></button>
+      </div>
+    </div>
+    <div class="ink-pop" id="inkPop-more">
+      <div class="pop-title">Tablet</div>
+      <div class="pop-row">
+        <button class="pop-btn" id="btnNavBack" title="Tablette Geri tuşu"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="tl">Geri</span></button>
+        <button class="pop-btn" id="btnNavHome" title="Tablette Ana ekran"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="7"/></svg><span class="tl">Ana Ekran</span></button>
+        <button class="pop-btn" id="btnNavRecents" title="Tablette son uygulamalar"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg><span class="tl">Son Uygulamalar</span></button>
+      </div>
+      <div class="pop-row">
+        <button class="pop-btn" id="btnToolbarAudioToggle" title="Tabletteki video sesini tahtadan çal"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 10v4h4l5 4V6L8 10z"/><path d="M16.5 9a4 4 0 0 1 0 6"/></svg><span class="tl">Ses</span></button>
+        <button class="pop-btn stop-live-btn" id="btnToolbarStopBroadcast" title="Tabletin ekran yayınını durdur"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span class="tl">Yayını Durdur</span></button>
+      </div>
+      <div class="pop-title">Kalem ayarları</div>
+      <div class="pop-row">
+        <button class="pop-btn" data-ink-setting="speedWidth" title="Hızlı çekişte çizgi incelir, yavaşta kalınlaşır"><span class="tl">Hıza Göre Kalınlık</span></button>
+        <button class="pop-btn" data-ink-setting="smartShape" title="Kalemi kaldırmadan bekleyince çizgi düzelir; kapalı şekil dikdörtgen ya da elips olur"><span class="tl">Şekil Düzeltme</span></button>
+      </div>
+      <div class="pop-row">
+        <button class="pop-btn" data-ink-setting="palmReject" title="Tahtaya değen el ayası çizgi çizmez"><span class="tl">El Ayasını Yok Say</span></button>
+        <button class="pop-btn" data-ink-setting="palmErase" title="El ayasıyla silme (El Ayasını Yok Say açıkken çalışır)"><span class="tl">El Ayasıyla Sil</span></button>
+      </div>
+    </div>

@@ -36,7 +36,21 @@ sealed interface WsProtocolMessage {
     val normalizedWidth: Float,
     val point: NormalizedPoint,
     val ephemeral: Boolean = false,
+    val layer: String = "",
+    val kind: String = "",
   ) : WsProtocolMessage
+
+  /** Birden fazla nokta tek iletide (tahta 30-50 ms'de bir toplu gonderir). */
+  data class StrokePoints(
+    val id: String,
+    val points: List<NormalizedPoint>,
+  ) : WsProtocolMessage
+
+  /** Bitmis bir cizgiyi butun olarak ekler ya da ayni kimliktekinin yerine koyar (sekil, bolunmus cizgi, yinele). */
+  data class StrokeSet(val stroke: AnnotationStroke) : WsProtocolMessage
+
+  /** Yalnizca verilen katmandaki cizgileri siler ("" = ekran ustu). */
+  data class LayerClear(val layer: String) : WsProtocolMessage
 
   data class StrokePoint(
     val id: String,
@@ -147,6 +161,21 @@ object SignalingProtocol {
         obj.put("y", message.point.y.toDouble())
         obj.put("p", message.point.pressure.toDouble())
         obj.put("ephemeral", message.ephemeral)
+        if (message.layer.isNotEmpty()) obj.put("layer", message.layer)
+        if (message.kind.isNotEmpty()) obj.put("kind", message.kind)
+      }
+      is WsProtocolMessage.StrokePoints -> {
+        obj.put("type", "stroke_points")
+        obj.put("id", message.id)
+        obj.put("pts", encodeFlatPoints(message.points))
+      }
+      is WsProtocolMessage.StrokeSet -> {
+        obj.put("type", "stroke_set")
+        putStrokeFields(obj, message.stroke)
+      }
+      is WsProtocolMessage.LayerClear -> {
+        obj.put("type", "layer_clear")
+        obj.put("layer", message.layer)
       }
       is WsProtocolMessage.StrokePoint -> {
         obj.put("type", "stroke_point")
@@ -180,6 +209,9 @@ object SignalingProtocol {
           sObj.put("colorHex", stroke.colorHex)
           sObj.put("normalizedWidth", stroke.normalizedWidth.toDouble())
           sObj.put("ephemeral", stroke.ephemeral)
+          if (stroke.layer.isNotEmpty()) sObj.put("layer", stroke.layer)
+          if (stroke.kind.isNotEmpty()) sObj.put("kind", stroke.kind)
+          sObj.put("done", stroke.completedAtMillis != null)
           val pts = JSONArray()
           for (pt in stroke.points) {
             val ptObj = JSONObject()
@@ -315,7 +347,28 @@ object SignalingProtocol {
             pressure = obj.optDouble("p", 1.0).toFloat(),
           ).clamped(),
           ephemeral = obj.optBoolean("ephemeral", false),
+          layer = obj.optString("layer", "").take(24),
+          kind = obj.optString("kind", "").take(12),
         )
+        "stroke_points" -> WsProtocolMessage.StrokePoints(
+          id = obj.getString("id"),
+          points = decodeFlatPoints(obj.optJSONArray("pts")),
+        )
+        "stroke_set" -> WsProtocolMessage.StrokeSet(
+          AnnotationStroke(
+            id = obj.getString("id"),
+            author = parseAuthor(obj.optString("author")),
+            tool = parseTool(obj.optString("tool")),
+            colorHex = obj.optString("colorHex", "#FF3B5C"),
+            normalizedWidth = obj.optDouble("normalizedWidth", 0.005).toFloat().coerceIn(0.001f, 0.08f),
+            points = decodeFlatPoints(obj.optJSONArray("pts")),
+            ephemeral = obj.optBoolean("ephemeral", false),
+            completedAtMillis = System.currentTimeMillis(),
+            layer = obj.optString("layer", "").take(24),
+            kind = obj.optString("kind", "").take(12),
+          )
+        )
+        "layer_clear" -> WsProtocolMessage.LayerClear(layer = obj.optString("layer", "").take(24))
         "stroke_point" -> WsProtocolMessage.StrokePoint(
           id = obj.getString("id"),
           point = NormalizedPoint(
@@ -356,7 +409,9 @@ object SignalingProtocol {
                 normalizedWidth = sObj.optDouble("normalizedWidth", 0.005).toFloat(),
                 points = pts,
                 ephemeral = isEph,
-                completedAtMillis = if (isEph) now else null,
+                completedAtMillis = if (isEph || sObj.optBoolean("done", false)) now else null,
+                layer = sObj.optString("layer", "").take(24),
+                kind = sObj.optString("kind", "").take(12),
               )
             )
           }
@@ -470,6 +525,49 @@ object SignalingProtocol {
         else -> null
       }
     }.getOrNull()
+  }
+
+  private const val MAX_POINTS_PER_MESSAGE = 6000
+
+  private fun encodeFlatPoints(points: List<NormalizedPoint>): JSONArray {
+    val arr = JSONArray()
+    for (pt in points) {
+      arr.put(Math.round(pt.x * 100000.0) / 100000.0)
+      arr.put(Math.round(pt.y * 100000.0) / 100000.0)
+      arr.put(Math.round(pt.pressure * 100.0) / 100.0)
+    }
+    return arr
+  }
+
+  private fun decodeFlatPoints(arr: JSONArray?): List<NormalizedPoint> {
+    if (arr == null) return emptyList()
+    val count = (arr.length() / 3).coerceAtMost(MAX_POINTS_PER_MESSAGE)
+    val out = ArrayList<NormalizedPoint>(count)
+    for (i in 0 until count) {
+      val x = arr.optDouble(i * 3, Double.NaN)
+      val y = arr.optDouble(i * 3 + 1, Double.NaN)
+      if (x.isNaN() || y.isNaN()) continue
+      out.add(
+        NormalizedPoint(
+          x = x.toFloat(),
+          y = y.toFloat(),
+          pressure = arr.optDouble(i * 3 + 2, 1.0).toFloat(),
+        ).clamped()
+      )
+    }
+    return out
+  }
+
+  private fun putStrokeFields(obj: JSONObject, stroke: AnnotationStroke) {
+    obj.put("id", stroke.id)
+    obj.put("author", stroke.author.name)
+    obj.put("tool", stroke.tool.name)
+    obj.put("colorHex", stroke.colorHex)
+    obj.put("normalizedWidth", stroke.normalizedWidth.toDouble())
+    obj.put("ephemeral", stroke.ephemeral)
+    if (stroke.layer.isNotEmpty()) obj.put("layer", stroke.layer)
+    if (stroke.kind.isNotEmpty()) obj.put("kind", stroke.kind)
+    obj.put("pts", encodeFlatPoints(stroke.points))
   }
 
   private fun parseAuthor(raw: String): StrokeAuthor =

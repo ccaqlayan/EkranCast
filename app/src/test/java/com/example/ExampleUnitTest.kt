@@ -542,10 +542,11 @@ class ExampleUnitTest {
     engine.clearAll()
     assertTrue(engine.strokes.value.isEmpty())
 
-    // 5. WebViewerHtml skips TABLET strokes in renderStrokes and eraseLocalAt
+    // 5. Izleme sayfasi kalem motorunu icerir: tabletin cizgileri yalnizca videodan gorunur (ikinci kopya cizilmez).
     val html = com.example.server.WebViewerHtml.buildHtml()
-    assertTrue(html.contains("if ((stroke.author || 'TABLET') === 'TABLET') continue;"))
-    assertTrue(html.contains("if ((s.author || 'TABLET') !== 'BROWSER') continue;"))
+    assertTrue(html.contains("window.EkranInk"))
+    assertTrue(html.contains("if (s.author !== 'BROWSER') return false;"))
+    assertTrue(!html.contains("__INK_"))
   }
 
   @Test
