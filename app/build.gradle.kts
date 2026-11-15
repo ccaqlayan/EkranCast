@@ -16,8 +16,9 @@ android {
     applicationId = "com.aistudio.ekrancast.v8k2mp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    // Surum kurali AGENTS.md dosyasinda. versionCode = X*10000 + Y*100 + Z
+    versionCode = 10001
+    versionName = "1.0.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -74,7 +75,16 @@ android {
       )
     }
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Turkce Windows'ta "windows" -> "wındows" donusumu test kutuphanesini bozuyor; testler en-US ile calisir.
+      all {
+        it.systemProperty("user.language", "en")
+        it.systemProperty("user.country", "US")
+      }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
