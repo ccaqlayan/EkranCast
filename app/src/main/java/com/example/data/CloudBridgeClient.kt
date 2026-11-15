@@ -405,7 +405,8 @@ class CloudBridgeClient(
         val bState = BroadcastSessionHub.broadcastState.value
         val inForeground = BroadcastSessionHub.isAppInForeground.value
         val isBroadcastActive = bState.status == BroadcastStatus.LIVE ||
-          bState.status == BroadcastStatus.STARTING
+          bState.status == BroadcastStatus.STARTING ||
+          bState.status == BroadcastStatus.PAUSED
         val isServerUp = BroadcastSessionHub.lanServer.isRunning
         val ip = bState.localIp?.trim()
         val port = bState.port
@@ -610,7 +611,8 @@ class CloudBridgeClient(
         _uiState,
       ) { bState, inForeground, bridgeUi ->
         val isBroadcastActive = bState.status == BroadcastStatus.LIVE ||
-          bState.status == BroadcastStatus.STARTING
+          bState.status == BroadcastStatus.STARTING ||
+          bState.status == BroadcastStatus.PAUSED
         val isServerUp = BroadcastSessionHub.lanServer.isRunning
         val validEndpoint = isValidLanIpv4(bState.localIp) && bState.port in 1024..65535
         val shouldRun = bridgeUi.rememberBoardsEnabled &&
@@ -643,7 +645,8 @@ class CloudBridgeClient(
         val inForeground = BroadcastSessionHub.isAppInForeground.value
         val bridgeUi = _uiState.value
         val isBroadcastActive = bState.status == BroadcastStatus.LIVE ||
-          bState.status == BroadcastStatus.STARTING
+          bState.status == BroadcastStatus.STARTING ||
+          bState.status == BroadcastStatus.PAUSED
         val isServerUp = BroadcastSessionHub.lanServer.isRunning
         val ip = bState.localIp?.trim()
         val port = bState.port

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -11,7 +12,9 @@ import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -34,11 +37,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,8 +59,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BroadcastSessionHub
+import com.example.model.BroadcastStatus
 import com.example.service.RemoteTouchAccessibilityService
 import com.example.ui.BroadcastStudioViewModel
 import com.example.ui.components.BroadcastControlOverlay
@@ -65,26 +72,72 @@ import com.example.ui.components.CustomColorPickerDialog
 import com.example.ui.components.FloatingDrawingToolbar
 import com.example.ui.components.LiveAnnotationCanvas
 import com.example.ui.theme.EkranCastTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+  private val resumeIntentTrigger = MutableStateFlow(0L)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    handleIncomingIntent(intent)
+
+    // Observe BroadcastSessionHub.broadcastState to keep screen on while LIVE or STARTING
+    lifecycleScope.launch {
+      BroadcastSessionHub.broadcastState
+        .map { it.status }
+        .distinctUntilChanged()
+        .collect { status ->
+          updateKeepScreenOnWindowFlag(status)
+        }
+    }
+
     setContent {
       EkranCastTheme {
-        BroadcastStudioRoute()
+        val resumeTriggerCount by resumeIntentTrigger.collectAsStateWithLifecycle()
+        BroadcastStudioRoute(
+          resumeRequestToken = resumeTriggerCount,
+          onConsumeResumeRequest = { resumeIntentTrigger.value = 0L },
+        )
       }
+    }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingIntent(intent)
+  }
+
+  private fun handleIncomingIntent(intent: Intent?) {
+    if (intent?.action == ACTION_RESUME_BROADCAST) {
+      resumeIntentTrigger.value = System.currentTimeMillis()
+    }
+  }
+
+  private fun updateKeepScreenOnWindowFlag(status: BroadcastStatus) {
+    val shouldKeepOn = status == BroadcastStatus.LIVE || status == BroadcastStatus.STARTING
+    if (shouldKeepOn) {
+      window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    } else {
+      window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     }
   }
 
   override fun onStart() {
     super.onStart()
     BroadcastSessionHub.setAppInForeground(true)
+    updateKeepScreenOnWindowFlag(BroadcastSessionHub.broadcastState.value.status)
   }
 
   override fun onResume() {
     super.onResume()
     BroadcastSessionHub.setAppInForeground(true)
+    updateKeepScreenOnWindowFlag(BroadcastSessionHub.broadcastState.value.status)
     refreshSystemPermissions()
     window?.decorView?.postDelayed({ refreshSystemPermissions() }, 450L)
   }
@@ -100,26 +153,53 @@ class MainActivity : ComponentActivity() {
         Manifest.permission.RECORD_AUDIO,
       ) == PackageManager.PERMISSION_GRANTED
     )
+    val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+    val ignoringBatteryOpt = runCatching {
+      pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+    }.getOrDefault(true)
+    BroadcastSessionHub.setIgnoringBatteryOptimizations(ignoringBatteryOpt)
   }
 
   override fun onStop() {
     BroadcastSessionHub.setAppInForeground(false)
     super.onStop()
   }
+
+  override fun onDestroy() {
+    window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    super.onDestroy()
+  }
+
+  companion object {
+    const val ACTION_RESUME_BROADCAST = "com.example.action.RESUME_BROADCAST"
+
+    fun createResumeBroadcastIntent(context: Context): Intent {
+      return Intent(context, MainActivity::class.java).apply {
+        action = ACTION_RESUME_BROADCAST
+        flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+      }
+    }
+  }
 }
 
 @Composable
 fun BroadcastStudioRoute(
   viewModel: BroadcastStudioViewModel = viewModel(),
+  resumeRequestToken: Long = 0L,
+  onConsumeResumeRequest: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val broadcastState by viewModel.broadcastState.collectAsStateWithLifecycle()
   val strokes by viewModel.strokes.collectAsStateWithLifecycle()
+  val tabletStrokes = remember(strokes) {
+    strokes.filter { it.author == com.example.model.StrokeAuthor.TABLET }
+  }
   val brushSettings by viewModel.brushSettings.collectAsStateWithLifecycle()
   val streamQuality by viewModel.streamQuality.collectAsStateWithLifecycle()
   val stageState by viewModel.stageState.collectAsStateWithLifecycle()
   val hasOverlayPermission by viewModel.hasOverlayPermission.collectAsStateWithLifecycle()
   val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
+  val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
   val isFloatingButtonHidden by viewModel.isFloatingButtonHidden.collectAsStateWithLifecycle()
   val cloudBridgeState by viewModel.cloudBridgeState.collectAsStateWithLifecycle()
   val connectBoardModalState by viewModel.connectBoardModalState.collectAsStateWithLifecycle()
@@ -139,7 +219,9 @@ fun BroadcastStudioRoute(
   }
 
   var pendingStartAfterNotif by remember { mutableStateOf(false) }
+  var pendingStartAfterBatteryOpt by remember { mutableStateOf(false) }
   var showOverlayRecommendationDialog by remember { mutableStateOf(false) }
+  var showBatteryOptimizationDialog by remember { mutableStateOf(false) }
   var showResetRememberedBoardsDialog by remember { mutableStateOf(false) }
 
   val projectionLauncher = rememberLauncherForActivityResult(
@@ -160,18 +242,12 @@ fun BroadcastStudioRoute(
     projectionLauncher.launch(manager.createScreenCaptureIntent())
   }
 
-  fun proceedToNotificationAndProjection() {
-    if (
-      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-      ContextCompat.checkSelfPermission(
-        context,
-        Manifest.permission.POST_NOTIFICATIONS,
-      ) != PackageManager.PERMISSION_GRANTED
-    ) {
-      pendingStartAfterNotif = true
-      return
+  // If launched from notification / unlock overlay with ACTION_RESUME_BROADCAST, immediately prompt MediaProjection
+  LaunchedEffect(resumeRequestToken) {
+    if (resumeRequestToken > 0L) {
+      onConsumeResumeRequest()
+      launchMediaProjectionPrompt()
     }
-    launchMediaProjectionPrompt()
   }
 
   val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -183,10 +259,44 @@ fun BroadcastStudioRoute(
     }
   }
 
+  fun proceedToNotificationAndProjection() {
+    if (
+      Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+      ContextCompat.checkSelfPermission(
+        context,
+        Manifest.permission.POST_NOTIFICATIONS,
+      ) != PackageManager.PERMISSION_GRANTED
+    ) {
+      pendingStartAfterNotif = true
+      notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      return
+    }
+    launchMediaProjectionPrompt()
+  }
+
+  fun proceedAfterOverlayCheck() {
+    if (viewModel.shouldPromptBatteryOptimizationOnce()) {
+      viewModel.markBatteryOptimizationPromptShown()
+      showBatteryOptimizationDialog = true
+    } else {
+      proceedToNotificationAndProjection()
+    }
+  }
+
   val overlaySettingsLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.StartActivityForResult(),
   ) {
     viewModel.refreshOverlayPermission()
+  }
+
+  val batteryOptimizationLauncher = rememberLauncherForActivityResult(
+    contract = ActivityResultContracts.StartActivityForResult(),
+  ) {
+    viewModel.refreshOverlayPermission()
+    if (pendingStartAfterBatteryOpt) {
+      pendingStartAfterBatteryOpt = false
+      proceedToNotificationAndProjection()
+    }
   }
 
   fun openOverlayPermissionSettings() {
@@ -221,6 +331,26 @@ fun BroadcastStudioRoute(
       }
   }
 
+  @SuppressLint("BatteryLife")
+  fun openBatteryOptimizationSettings(continueToStartAfterReturn: Boolean) {
+    pendingStartAfterBatteryOpt = continueToStartAfterReturn
+    val directIntent = Intent(
+      Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+      Uri.parse("package:${context.packageName}"),
+    )
+    runCatching { batteryOptimizationLauncher.launch(directIntent) }
+      .onFailure {
+        runCatching {
+          batteryOptimizationLauncher.launch(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+        }.onFailure {
+          if (pendingStartAfterBatteryOpt) {
+            pendingStartAfterBatteryOpt = false
+            proceedToNotificationAndProjection()
+          }
+        }
+      }
+  }
+
   val photoPickerLauncher = rememberLauncherForActivityResult(
     contract = ActivityResultContracts.PickVisualMedia(),
   ) { uri ->
@@ -230,22 +360,15 @@ fun BroadcastStudioRoute(
   }
 
   val handleStartBroadcast = {
-    val canDraw = Settings.canDrawOverlays(context)
-    viewModel.refreshOverlayPermission()
-    if (!canDraw) {
-      showOverlayRecommendationDialog = true
+    if (broadcastState.status == BroadcastStatus.PAUSED) {
+      launchMediaProjectionPrompt()
     } else {
-      if (
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-        ContextCompat.checkSelfPermission(
-          context,
-          Manifest.permission.POST_NOTIFICATIONS,
-        ) != PackageManager.PERMISSION_GRANTED
-      ) {
-        pendingStartAfterNotif = true
-        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+      val canDraw = Settings.canDrawOverlays(context)
+      viewModel.refreshOverlayPermission()
+      if (!canDraw) {
+        showOverlayRecommendationDialog = true
       } else {
-        launchMediaProjectionPrompt()
+        proceedAfterOverlayCheck()
       }
     }
   }
@@ -320,7 +443,7 @@ fun BroadcastStudioRoute(
       // TABLET LAYOUT (>= 560.dp):
       // Full-bleed interactive canvas stage in the background + Top Command Bar & 2-Column Dashboard + Bottom Toolbar
       LiveAnnotationCanvas(
-        strokes = strokes,
+        strokes = tabletStrokes,
         backdropMode = stageState.backdropMode,
         importedImageUri = stageState.importedImageUri,
         onPointerDown = viewModel::onStagePointerDown,
@@ -350,6 +473,7 @@ fun BroadcastStudioRoute(
             streamQuality = streamQuality,
             hasOverlayPermission = hasOverlayPermission,
             isAccessibilityEnabled = isAccessibilityEnabled,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             isExpanded = stageState.isControlPanelExpanded,
             importedImageUri = stageState.importedImageUri,
             cloudBridgeState = cloudBridgeState,
@@ -363,6 +487,7 @@ fun BroadcastStudioRoute(
             onRequestResetRememberedBoards = { showResetRememberedBoardsDialog = true },
             onRequestOverlayPermission = { openOverlayPermissionSettings() },
             onRequestAccessibilityPermission = { openAccessibilityPermissionSettings() },
+            onRequestBatteryOptimizationPermission = { openBatteryOptimizationSettings(continueToStartAfterReturn = false) },
             onResolutionScaleChange = viewModel::setResolutionScalePercent,
             onFpsChange = viewModel::setStreamFps,
             onQualityPercentChange = viewModel::setQualityPercent,
@@ -388,7 +513,7 @@ fun BroadcastStudioRoute(
         selectedColorHex = brushSettings.selectedColorHex,
         strokeScale = brushSettings.strokeScale,
         isEphemeralMode = brushSettings.isEphemeralMode,
-        canUndo = strokes.isNotEmpty(),
+        canUndo = tabletStrokes.isNotEmpty(),
         onSelectTool = viewModel::selectTool,
         onToggleEphemeralMode = viewModel::toggleEphemeralMode,
         onSelectColorHex = viewModel::selectColorHex,
@@ -423,6 +548,7 @@ fun BroadcastStudioRoute(
             streamQuality = streamQuality,
             hasOverlayPermission = hasOverlayPermission,
             isAccessibilityEnabled = isAccessibilityEnabled,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             isExpanded = stageState.isControlPanelExpanded,
             importedImageUri = stageState.importedImageUri,
             cloudBridgeState = cloudBridgeState,
@@ -436,6 +562,7 @@ fun BroadcastStudioRoute(
             onRequestResetRememberedBoards = { showResetRememberedBoardsDialog = true },
             onRequestOverlayPermission = { openOverlayPermissionSettings() },
             onRequestAccessibilityPermission = { openAccessibilityPermissionSettings() },
+            onRequestBatteryOptimizationPermission = { openBatteryOptimizationSettings(continueToStartAfterReturn = false) },
             onResolutionScaleChange = viewModel::setResolutionScalePercent,
             onFpsChange = viewModel::setStreamFps,
             onQualityPercentChange = viewModel::setQualityPercent,
@@ -454,7 +581,7 @@ fun BroadcastStudioRoute(
             onCycleBackdrop = viewModel::cycleBackdropMode,
             phoneStageContent = {
               LiveAnnotationCanvas(
-                strokes = strokes,
+                strokes = tabletStrokes,
                 backdropMode = stageState.backdropMode,
                 importedImageUri = stageState.importedImageUri,
                 onPointerDown = viewModel::onStagePointerDown,
@@ -471,7 +598,7 @@ fun BroadcastStudioRoute(
           selectedColorHex = brushSettings.selectedColorHex,
           strokeScale = brushSettings.strokeScale,
           isEphemeralMode = brushSettings.isEphemeralMode,
-          canUndo = strokes.isNotEmpty(),
+          canUndo = tabletStrokes.isNotEmpty(),
           onSelectTool = viewModel::selectTool,
           onToggleEphemeralMode = viewModel::toggleEphemeralMode,
           onSelectColorHex = viewModel::selectColorHex,
@@ -576,22 +703,68 @@ fun BroadcastStudioRoute(
         TextButton(
           onClick = {
             showOverlayRecommendationDialog = false
-            if (
-              Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-              ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS,
-              ) != PackageManager.PERMISSION_GRANTED
-            ) {
-              pendingStartAfterNotif = true
-              notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-            } else {
-              proceedToNotificationAndProjection()
-            }
+            proceedAfterOverlayCheck()
           },
           modifier = Modifier.testTag("dialog_skip_overlay_button"),
         ) {
           Text(stringResource(R.string.dialog_overlay_skip))
+        }
+      },
+    )
+  }
+
+  if (showBatteryOptimizationDialog) {
+    AlertDialog(
+      onDismissRequest = {
+        showBatteryOptimizationDialog = false
+        proceedToNotificationAndProjection()
+      },
+      title = { Text(stringResource(R.string.dialog_battery_opt_title)) },
+      text = { Text(stringResource(R.string.dialog_battery_opt_body)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            showBatteryOptimizationDialog = false
+            openBatteryOptimizationSettings(continueToStartAfterReturn = true)
+          },
+          modifier = Modifier.testTag("dialog_grant_battery_opt_button"),
+        ) {
+          Text(stringResource(R.string.dialog_battery_opt_confirm))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = {
+            showBatteryOptimizationDialog = false
+            proceedToNotificationAndProjection()
+          },
+          modifier = Modifier.testTag("dialog_skip_battery_opt_button"),
+        ) {
+          Text(stringResource(R.string.dialog_battery_opt_skip))
+        }
+      },
+    )
+  }
+
+  if (broadcastState.status == BroadcastStatus.PAUSED) {
+    AlertDialog(
+      onDismissRequest = {},
+      title = { Text(stringResource(R.string.dialog_resume_broadcast_title)) },
+      text = { Text(stringResource(R.string.dialog_resume_broadcast_body)) },
+      confirmButton = {
+        Button(
+          onClick = { launchMediaProjectionPrompt() },
+          modifier = Modifier.testTag("dialog_resume_broadcast_button"),
+        ) {
+          Text(stringResource(R.string.action_resume_broadcast))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { viewModel.stopBroadcast() },
+          modifier = Modifier.testTag("dialog_stop_paused_broadcast_button"),
+        ) {
+          Text(stringResource(R.string.action_stop_broadcast))
         }
       },
     )

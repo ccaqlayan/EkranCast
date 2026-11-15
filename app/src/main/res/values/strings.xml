@@ -131,5 +131,24 @@
     <string name="notif_action_show_floating_button">Kalem düğmesini göster</string>
     <string name="label_floating_pen_button">Yüzen kalem düğmesi</string>
     <string name="subtitle_floating_pen_button">Başka bir uygulamadayken ekran kenarında çizim ve kontrol düğmesini göster.</string>
+    <string name="status_paused">DURAKLATILDI</string>
+    <string name="action_resume_broadcast">Yayını Sürdür</string>
+    <string name="notif_title_paused">EkranCast Yayın Duraklatıldı</string>
+    <string name="notif_body_paused">Tablet kilitlendi. Tahta bağlantısı korunuyor; kilidi açıp yayını sürdürün.</string>
+    <string name="notif_resume_channel_name">EkranCast Yayın Sürdürme Uyarısı</string>
+    <string name="notif_resume_channel_desc">Tablet kilidi açıldığında duraklatılan yayını sürdürmek için gösterilen bildirim</string>
+    <string name="notif_title_resume_ready">Yayını Sürdür</string>
+    <string name="notif_body_resume_ready">Tahta bağlantısı hazır. Ekran yayınını kaldığı yerden sürdürmek için dokunun.</string>
+    <string name="notif_action_resume">Yayını Sürdür</string>
+    <string name="dialog_resume_broadcast_title">Yayın Duraklatıldı</string>
+    <string name="dialog_resume_broadcast_body">Tablet kilitlendiği için ekran yakalama sistem tarafından duraklatıldı. Akıllı tahta bağlantısı açık tutuluyor; aynı oturum üzerinden devam etmek için \"Yayını Sürdür\" düğmesine dokunun.</string>
+    <string name="dialog_battery_opt_title">Pil Kısıtlamasını Kaldırın</string>
+    <string name="dialog_battery_opt_body">Ekran kapalıyken bağlantının kopmaması için pil kısıtlamasını kaldırın.</string>
+    <string name="dialog_battery_opt_confirm">Kaldır</string>
+    <string name="dialog_battery_opt_skip">Şimdi Değil</string>
+    <string name="label_battery_opt_ready">Pil Kısıtlaması: Kaldırıldı (Aktif)</string>
+    <string name="label_battery_opt_missing">Pil Kısıtlamasını Kaldır</string>
+    <string name="hint_battery_opt">Ekran kapalıyken bağlantının kopmaması için pil kısıtlamasını kaldırın.</string>
+    <string name="action_grant_battery_opt">Kaldır</string>
 </resources>
 

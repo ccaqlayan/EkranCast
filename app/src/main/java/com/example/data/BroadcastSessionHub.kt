@@ -13,10 +13,12 @@ import com.example.service.ScreenBroadcastService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 object BroadcastSessionHub {
@@ -24,6 +26,15 @@ object BroadcastSessionHub {
   val lanServer = LanSignalingServer(syncEngine)
 
   private val hubScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  init {
+    hubScope.launch {
+      while (isActive) {
+        delay(500L)
+        syncEngine.pruneExpiredEphemeralStrokes()
+      }
+    }
+  }
 
   @Volatile
   private var cloudBridgeClientInstance: CloudBridgeClient? = null
@@ -54,6 +65,12 @@ object BroadcastSessionHub {
 
   private val _isFloatingButtonHidden = MutableStateFlow(false)
   val isFloatingButtonHidden: StateFlow<Boolean> = _isFloatingButtonHidden.asStateFlow()
+
+  private val _isTabletScreenOn = MutableStateFlow(true)
+  val isTabletScreenOn: StateFlow<Boolean> = _isTabletScreenOn.asStateFlow()
+
+  private val _isIgnoringBatteryOptimizations = MutableStateFlow(true)
+  val isIgnoringBatteryOptimizations: StateFlow<Boolean> = _isIgnoringBatteryOptimizations.asStateFlow()
 
   private val _cloudBridgeState = MutableStateFlow(CloudBridgeUiState())
   val cloudBridgeState: StateFlow<CloudBridgeUiState> = _cloudBridgeState.asStateFlow()
@@ -104,6 +121,7 @@ object BroadcastSessionHub {
   fun setStatus(status: BroadcastStatus, errorMessage: String? = null) {
     if (status == BroadcastStatus.READY) {
       _isAudioStreamEnabled.value = false
+      _isTabletScreenOn.value = true
     }
     if (status == BroadcastStatus.READY || status == BroadcastStatus.STARTING) {
       _isFloatingButtonHidden.value = false
@@ -118,6 +136,14 @@ object BroadcastSessionHub {
     if (status != BroadcastStatus.LIVE) {
       _brushSettings.update { it.copy(isOverlayInteractiveDraw = false) }
     }
+  }
+
+  fun setTabletScreenOn(on: Boolean) {
+    _isTabletScreenOn.value = on
+  }
+
+  fun setIgnoringBatteryOptimizations(ignoring: Boolean) {
+    _isIgnoringBatteryOptimizations.value = ignoring
   }
 
   fun setFloatingButtonHidden(hidden: Boolean) {

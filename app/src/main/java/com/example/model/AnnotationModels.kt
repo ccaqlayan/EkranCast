@@ -81,6 +81,7 @@ enum class BroadcastStatus {
   READY,
   STARTING,
   LIVE,
+  PAUSED,
   ERROR,
 }
 

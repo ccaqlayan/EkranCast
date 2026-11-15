@@ -97,6 +97,21 @@ class SystemOverlayManager(
   private var dismissTargetView: DismissTargetOverlayView? = null
   private var dismissTargetLayoutParams: WindowManager.LayoutParams? = null
 
+  /**
+   * Dedicated 1x1 pixel, always-VISIBLE, non-touchable window holding FLAG_KEEP_SCREEN_ON
+   * throughout the entire LIVE broadcast session (both foreground and background).
+   * Tracked in [attachedWindows] and deterministically removed as soon as the broadcast ends.
+   */
+  private var keepScreenOnView: View? = null
+  private var keepScreenOnLayoutParams: WindowManager.LayoutParams? = null
+
+  /**
+   * Optional overlay prompt card shown when the tablet is unlocked while broadcast is PAUSED
+   * (e.g. Android 15+ stopped MediaProjection on lock screen) and the user is outside the app.
+   */
+  private var resumePromptView: View? = null
+  private var resumePromptLayoutParams: WindowManager.LayoutParams? = null
+
   private var dragUnmagnetizedX: Int = 0
   private var dragUnmagnetizedY: Int = 0
   private var isMagnetizedToDismiss: Boolean = false
@@ -104,6 +119,9 @@ class SystemOverlayManager(
   private var isAttached = false
   val isOverlayAttached: Boolean
     get() = isAttached
+
+  val isKeepScreenOnWindowAttached: Boolean
+    get() = keepScreenOnView != null
 
   fun setAllowed(allowed: Boolean) {
     overlayAllowed = allowed
@@ -118,6 +136,7 @@ class SystemOverlayManager(
 
   fun startObserving() {
     mainScope.launch {
+      var lastObservedStatus: BroadcastStatus? = null
       combine(
         BroadcastSessionHub.broadcastState.map { it.status }.distinctUntilChanged(),
         BroadcastSessionHub.isAppInForeground,
@@ -133,12 +152,22 @@ class SystemOverlayManager(
       }
         .distinctUntilChanged()
         .collect { state ->
-          // Safety net: whenever broadcast status is not LIVE (READY, ERROR, STARTING),
-          // disallow overlays and immediately remove any attached windows.
+          val transitionedToLive = (state.status == BroadcastStatus.LIVE && lastObservedStatus != BroadcastStatus.LIVE)
+          lastObservedStatus = state.status
+
+          if (state.status == BroadcastStatus.LIVE || state.inForeground) {
+            hideResumePromptOverlayOnMainThread()
+          }
+          // Safety net: whenever broadcast status is not LIVE (READY, ERROR, STARTING, PAUSED),
+          // disallow live overlays and immediately remove any attached live windows.
           if (state.status != BroadcastStatus.LIVE) {
             overlayAllowed = false
-            detachOverlayWindows()
+            detachOverlayWindowsOnMainThread()
             return@collect
+          }
+
+          if (transitionedToLive) {
+            overlayAllowed = true
           }
 
           if (state.inForeground) {
@@ -153,10 +182,11 @@ class SystemOverlayManager(
 
     mainScope.launch {
       BroadcastSessionHub.syncEngine.strokes.collect { strokes ->
-        inkCanvasView?.setStrokes(strokes)
+        val tabletStrokes = strokes.filter { it.author == StrokeAuthor.TABLET }
+        inkCanvasView?.setStrokes(tabletStrokes)
         syncInkWindowGeometryAndFlags(
           interactiveDraw = BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw,
-          hasStrokes = strokes.isNotEmpty(),
+          hasStrokes = tabletStrokes.isNotEmpty(),
         )
       }
     }
@@ -167,7 +197,7 @@ class SystemOverlayManager(
         bubbleContainer?.bindSettings(settings)
         syncInkWindowGeometryAndFlags(
           interactiveDraw = settings.isOverlayInteractiveDraw,
-          hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.isNotEmpty(),
+          hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.author == StrokeAuthor.TABLET },
         )
       }
     }
@@ -190,21 +220,94 @@ class SystemOverlayManager(
     val canDrawAppOverlay = Settings.canDrawOverlays(appOverlayContext)
     BroadcastSessionHub.setHasOverlayPermission(canDrawAppOverlay)
     val hasTrustedA11yOverlay = RemoteTouchAccessibilityService.activeInstance != null
-    val shouldShowOverlay =
-      overlayAllowed &&
-        isLive &&
-        !inForeground &&
-        (canDrawAppOverlay || hasTrustedA11yOverlay)
+    val canAttachAnyOverlay = canDrawAppOverlay || hasTrustedA11yOverlay
 
-    if (shouldShowOverlay) {
-      if (isAttached && !attachedWithAccessibilityType && hasTrustedA11yOverlay) {
-        detachOverlayWindowsOnMainThread()
-      }
+    if (!canAttachAnyOverlay) {
+      detachOverlayWindowsOnMainThread()
+      return
+    }
+
+    // Upgrade from application overlay to accessibility overlay if accessibility service became active
+    if ((isAttached || keepScreenOnView != null) && !attachedWithAccessibilityType && hasTrustedA11yOverlay) {
+      detachOverlayWindowsOnMainThread()
+    }
+
+    // 1. Always keep the 1x1 VISIBLE FLAG_KEEP_SCREEN_ON window attached throughout the LIVE session,
+    // not subject to the foreground removal rule.
+    ensureKeepScreenOnWindowAttachedOnMainThread()
+
+    // 2. Interactive drawing canvas + floating palette are only shown when app is in background.
+    val shouldShowInteractiveOverlay = overlayAllowed && isLive && !inForeground
+    if (shouldShowInteractiveOverlay) {
       attachOverlayWindowsIfNeeded()
       val shouldShowButton = !BroadcastSessionHub.isFloatingButtonHidden.value
       syncBubbleWindowVisibilityOnMainThread(shouldShowBubble = shouldShowButton)
     } else {
-      detachOverlayWindowsOnMainThread()
+      detachInteractiveOverlayWindowsOnMainThread()
+    }
+  }
+
+  private fun ensureKeepScreenOnWindowAttachedOnMainThread() {
+    if (!overlayAllowed || BroadcastSessionHub.broadcastState.value.status != BroadcastStatus.LIVE) {
+      return
+    }
+    if (keepScreenOnView != null) return
+
+    val (hostContext, overlayType) = resolveOverlayHost() ?: return
+    val wm = hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    activeHostContext = hostContext
+    activeWindowManager = wm
+    activeOverlayType = overlayType
+    attachedWithAccessibilityType = (overlayType == WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY)
+
+    val params = buildKeepScreenOnLayoutParams(overlayType)
+    val view = View(hostContext).apply {
+      visibility = View.VISIBLE
+      setBackgroundColor(Color.TRANSPARENT)
+    }
+
+    if (addTrackedWindow(wm, view, params)) {
+      keepScreenOnView = view
+      keepScreenOnLayoutParams = params
+      return
+    }
+
+    if (attachedWithAccessibilityType && Settings.canDrawOverlays(appOverlayContext)) {
+      attachedWithAccessibilityType = false
+      val fallbackType = defaultApplicationOverlayType()
+      val fallbackWm = appOverlayContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+      activeHostContext = appOverlayContext
+      activeWindowManager = fallbackWm
+      activeOverlayType = fallbackType
+
+      val fallbackParams = buildKeepScreenOnLayoutParams(fallbackType)
+      val fallbackView = View(appOverlayContext).apply {
+        visibility = View.VISIBLE
+        setBackgroundColor(Color.TRANSPARENT)
+      }
+      if (addTrackedWindow(fallbackWm, fallbackView, fallbackParams)) {
+        keepScreenOnView = fallbackView
+        keepScreenOnLayoutParams = fallbackParams
+      }
+    }
+  }
+
+  private fun buildKeepScreenOnLayoutParams(overlayType: Int): WindowManager.LayoutParams {
+    return WindowManager.LayoutParams(
+      1,
+      1,
+      overlayType,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      x = 0
+      y = 0
+      alpha = 0.01f
     }
   }
 
@@ -213,7 +316,7 @@ class SystemOverlayManager(
       if (!isAttached || !overlayAllowed) return@runOnMainThreadBlocking
       val (screenW, screenH) = queryFullDisplayBounds()
       val interactive = BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw
-      val hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.isNotEmpty()
+      val hasStrokes = BroadcastSessionHub.syncEngine.strokes.value.any { it.author == StrokeAuthor.TABLET }
       val shouldExpandCanvas = interactive || hasStrokes
 
       inkLayoutParams?.let { params ->
@@ -274,7 +377,8 @@ class SystemOverlayManager(
 
     val (screenW, screenH) = queryFullDisplayBounds()
     val currentSettings = BroadcastSessionHub.brushSettings.value
-    val currentStrokes = BroadcastSessionHub.syncEngine.strokes.value
+    val currentTabletStrokes =
+      BroadcastSessionHub.syncEngine.strokes.value.filter { it.author == StrokeAuthor.TABLET }
     val isButtonHidden = BroadcastSessionHub.isFloatingButtonHidden.value
 
     if (isButtonHidden && currentSettings.isOverlayInteractiveDraw) {
@@ -283,7 +387,7 @@ class SystemOverlayManager(
 
     val effectiveInteractiveDraw =
       if (isButtonHidden) false else BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw
-    val shouldExpandCanvas = effectiveInteractiveDraw || currentStrokes.isNotEmpty()
+    val shouldExpandCanvas = effectiveInteractiveDraw || currentTabletStrokes.isNotEmpty()
 
     val canvasFlags = buildInkWindowFlags(effectiveInteractiveDraw)
     val canvasParams = WindowManager.LayoutParams(
@@ -308,7 +412,7 @@ class SystemOverlayManager(
 
     val canvasView = FullScreenInkOverlayView(hostContext).apply {
       updateBrushSettings(BroadcastSessionHub.brushSettings.value)
-      setStrokes(currentStrokes)
+      setStrokes(currentTabletStrokes)
       visibility = if (shouldExpandCanvas) View.VISIBLE else View.GONE
     }
 
@@ -336,8 +440,11 @@ class SystemOverlayManager(
       return
     }
 
-    // Cleanup any view partially added during the primary attempt before trying fallback
-    removeAllTrackedViewsOnMainThread()
+    // Cleanup any interactive view partially added during the primary attempt before trying fallback
+    removeSingleTrackedViewOnMainThread(canvasView)
+    if (paletteView != null) {
+      removeSingleTrackedViewOnMainThread(paletteView)
+    }
 
     if (attachedWithAccessibilityType && Settings.canDrawOverlays(appOverlayContext)) {
       attachedWithAccessibilityType = false
@@ -356,7 +463,7 @@ class SystemOverlayManager(
 
       val fallbackCanvasView = FullScreenInkOverlayView(appOverlayContext).apply {
         updateBrushSettings(BroadcastSessionHub.brushSettings.value)
-        setStrokes(currentStrokes)
+        setStrokes(currentTabletStrokes)
         visibility = if (shouldExpandCanvas) View.VISIBLE else View.GONE
       }
       val fallbackPaletteView = if (!isButtonHidden) {
@@ -379,7 +486,10 @@ class SystemOverlayManager(
         bubbleLayoutParams = if (fallbackPaletteView != null) bubbleParams else null
         isAttached = true
       } else {
-        removeAllTrackedViewsOnMainThread()
+        removeSingleTrackedViewOnMainThread(fallbackCanvasView)
+        if (fallbackPaletteView != null) {
+          removeSingleTrackedViewOnMainThread(fallbackPaletteView)
+        }
       }
     }
   }
@@ -857,6 +967,24 @@ class SystemOverlayManager(
     }
   }
 
+  /**
+   * Detaches only the interactive background overlays (ink canvas, floating palette, dismiss target)
+   * when the app comes to the foreground, while leaving [keepScreenOnView] attached.
+   */
+  private fun detachInteractiveOverlayWindowsOnMainThread() {
+    isAttached = false
+    isMagnetizedToDismiss = false
+    inkCanvasView?.let { removeSingleTrackedViewOnMainThread(it) }
+    bubbleContainer?.let { removeSingleTrackedViewOnMainThread(it) }
+    dismissTargetView?.let { removeSingleTrackedViewOnMainThread(it) }
+    inkCanvasView = null
+    inkLayoutParams = null
+    bubbleContainer = null
+    bubbleLayoutParams = null
+    dismissTargetView = null
+    dismissTargetLayoutParams = null
+  }
+
   private fun detachOverlayWindowsOnMainThread() {
     isAttached = false
     isMagnetizedToDismiss = false
@@ -867,6 +995,177 @@ class SystemOverlayManager(
     bubbleLayoutParams = null
     dismissTargetView = null
     dismissTargetLayoutParams = null
+    keepScreenOnView = null
+    keepScreenOnLayoutParams = null
+    resumePromptView = null
+    resumePromptLayoutParams = null
+  }
+
+  fun showResumePromptOverlay(
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+  ) {
+    runOnMainThreadBlocking {
+      showResumePromptOverlayOnMainThread(onResume, onStop)
+    }
+  }
+
+  fun hideResumePromptOverlay() {
+    runOnMainThreadBlocking {
+      hideResumePromptOverlayOnMainThread()
+    }
+  }
+
+  private fun hideResumePromptOverlayOnMainThread() {
+    val view = resumePromptView ?: return
+    resumePromptView = null
+    resumePromptLayoutParams = null
+    removeSingleTrackedViewOnMainThread(view)
+  }
+
+  private fun showResumePromptOverlayOnMainThread(
+    onResume: () -> Unit,
+    onStop: () -> Unit,
+  ) {
+    if (BroadcastSessionHub.broadcastState.value.status != BroadcastStatus.PAUSED) {
+      hideResumePromptOverlayOnMainThread()
+      return
+    }
+    if (BroadcastSessionHub.isAppInForeground.value) {
+      hideResumePromptOverlayOnMainThread()
+      return
+    }
+    if (resumePromptView != null) return
+
+    val (hostContext, overlayType) = resolveOverlayHost() ?: return
+    val wm = hostContext.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+    val (screenW, _) = queryFullDisplayBounds()
+    val cardW = (screenW - dp(32)).coerceIn(dp(280), dp(420))
+
+    val params = WindowManager.LayoutParams(
+      cardW,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      overlayType,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+      x = 0
+      y = dp(48)
+      alpha = 1.0f
+    }
+
+    val cardView = buildResumePromptCardView(
+      context = hostContext,
+      onResumeClick = {
+        hideResumePromptOverlayOnMainThread()
+        onResume()
+      },
+      onStopClick = {
+        hideResumePromptOverlayOnMainThread()
+        onStop()
+      },
+    )
+
+    if (addTrackedWindow(wm, cardView, params)) {
+      resumePromptView = cardView
+      resumePromptLayoutParams = params
+    }
+  }
+
+  @SuppressLint("SetTextI18n")
+  private fun buildResumePromptCardView(
+    context: Context,
+    onResumeClick: () -> Unit,
+    onStopClick: () -> Unit,
+  ): View {
+    val cardBg = GradientDrawable().apply {
+      shape = GradientDrawable.RECTANGLE
+      cornerRadius = dp(18).toFloat()
+      setColor(Color.argb(246, 15, 23, 42))
+      setStroke(dp(2), Color.argb(220, 0, 229, 255))
+    }
+
+    return LinearLayout(context).apply {
+      orientation = LinearLayout.VERTICAL
+      background = cardBg
+      setPadding(dp(18), dp(16), dp(18), dp(16))
+
+      val titleView = TextView(context).apply {
+        text = context.getString(R.string.dialog_resume_broadcast_title)
+        textSize = 16f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.WHITE)
+      }
+      addView(titleView)
+
+      val bodyView = TextView(context).apply {
+        text = context.getString(R.string.dialog_resume_broadcast_body)
+        textSize = 13f
+        setTextColor(Color.rgb(203, 213, 225))
+        setPadding(0, dp(6), 0, dp(12))
+      }
+      addView(bodyView)
+
+      val btnRow = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        gravity = Gravity.END
+      }
+
+      val stopBtnBg = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(12).toFloat()
+        setColor(Color.argb(45, 255, 59, 92))
+        setStroke(dp(1), Color.argb(190, 255, 59, 92))
+      }
+      val stopBtn = TextView(context).apply {
+        text = context.getString(R.string.action_stop_broadcast)
+        textSize = 13.5f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.rgb(255, 148, 166))
+        gravity = Gravity.CENTER
+        background = stopBtnBg
+        setPadding(dp(14), dp(10), dp(14), dp(10))
+        setOnClickListener { onStopClick() }
+      }
+      btnRow.addView(
+        stopBtn,
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ).apply {
+          marginEnd = dp(10)
+        },
+      )
+
+      val resumeBtnBg = GradientDrawable().apply {
+        shape = GradientDrawable.RECTANGLE
+        cornerRadius = dp(12).toFloat()
+        setColor(Color.rgb(0, 229, 255))
+      }
+      val resumeBtn = TextView(context).apply {
+        text = "▶ " + context.getString(R.string.action_resume_broadcast)
+        textSize = 14f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(Color.rgb(11, 15, 23))
+        gravity = Gravity.CENTER
+        background = resumeBtnBg
+        setPadding(dp(16), dp(10), dp(16), dp(10))
+        setOnClickListener { onResumeClick() }
+      }
+      btnRow.addView(
+        resumeBtn,
+        LinearLayout.LayoutParams(
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+          LinearLayout.LayoutParams.WRAP_CONTENT,
+        ),
+      )
+
+      addView(btnRow)
+    }
   }
 
   private fun runOnMainThreadBlocking(block: () -> Unit) {
@@ -1051,7 +1350,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
   private var activeOverlayStrokeId: String? = null
 
   fun setStrokes(updated: List<AnnotationStroke>) {
-    strokes = updated
+    strokes = updated.filter { it.author == StrokeAuthor.TABLET }
     postInvalidateOnAnimation()
   }
 
@@ -1166,7 +1465,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
         val pt = NormalizedPoint(event.x / w, event.y / h, pressure).clamped()
         if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
           finishActiveStrokeIfNeeded()
-          BroadcastSessionHub.syncEngine.eraseAt(pt)
+          BroadcastSessionHub.syncEngine.eraseAt(pt, onlyAuthor = StrokeAuthor.TABLET)
         } else {
           startOverlayStroke(pt)
         }
@@ -1184,7 +1483,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
           ).clamped()
           if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
             finishActiveStrokeIfNeeded()
-            BroadcastSessionHub.syncEngine.eraseAt(hPt)
+            BroadcastSessionHub.syncEngine.eraseAt(hPt, onlyAuthor = StrokeAuthor.TABLET)
           } else {
             val currentId = activeOverlayStrokeId
             if (currentId == null) {
@@ -1198,7 +1497,7 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
         val pt = NormalizedPoint(event.x / w, event.y / h, pressure).clamped()
         if (forceEraser || settings.selectedTool == DrawingTool.ERASER) {
           finishActiveStrokeIfNeeded()
-          BroadcastSessionHub.syncEngine.eraseAt(pt)
+          BroadcastSessionHub.syncEngine.eraseAt(pt, onlyAuthor = StrokeAuthor.TABLET)
         } else {
           val currentId = activeOverlayStrokeId
           if (currentId == null) {
@@ -1412,7 +1711,7 @@ private class FloatingPaletteView(
     divider3 = createDividerView()
 
     undoBtn = createDockIconButton("↶") {
-      BroadcastSessionHub.syncEngine.undoLastStroke()
+      BroadcastSessionHub.syncEngine.undoLastStroke(onlyAuthor = StrokeAuthor.TABLET)
     }
     clearBtn = createDockIconButton("🗑") {
       BroadcastSessionHub.syncEngine.clearAll()

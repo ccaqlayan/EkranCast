@@ -126,6 +126,8 @@ fun BroadcastControlOverlay(
   onRequestResetRememberedBoards: () -> Unit,
   onRequestOverlayPermission: () -> Unit,
   onRequestAccessibilityPermission: () -> Unit,
+  isIgnoringBatteryOptimizations: Boolean = true,
+  onRequestBatteryOptimizationPermission: () -> Unit = {},
   onResolutionScaleChange: (Int) -> Unit,
   onFpsChange: (Int) -> Unit,
   onQualityPercentChange: (Int) -> Unit,
@@ -239,6 +241,7 @@ fun BroadcastControlOverlay(
         cloudBridgeState = cloudBridgeState,
         hasOverlayPermission = hasOverlayPermission,
         isAccessibilityEnabled = isAccessibilityEnabled,
+        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
         isFloatingButtonHidden = isFloatingButtonHidden,
         onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
         onDismiss = { showSettingsPanel = false },
@@ -246,6 +249,7 @@ fun BroadcastControlOverlay(
         onRememberBoardsChange = onRememberBoardsChange,
         onRequestOverlayPermission = onRequestOverlayPermission,
         onRequestAccessibilityPermission = onRequestAccessibilityPermission,
+        onRequestBatteryOptimizationPermission = onRequestBatteryOptimizationPermission,
         onOpenConnectionDiagnostics = {
           showSettingsPanel = false
           onOpenConnectionDiagnostics()
@@ -276,6 +280,7 @@ private fun FixedTopBroadcastBar(
   onStopBroadcast: () -> Unit,
 ) {
   val isLive = broadcastState.status == BroadcastStatus.LIVE
+  val isPaused = broadcastState.status == BroadcastStatus.PAUSED
   val isStarting = broadcastState.status == BroadcastStatus.STARTING
   val isAudioOn = broadcastState.isAudioStreamEnabled
 
@@ -509,10 +514,10 @@ private fun FixedTopBroadcastBar(
               )
               Spacer(modifier = Modifier.width(6.dp))
               Text(
-                text = if (isStarting) {
-                  stringResource(R.string.status_starting)
-                } else {
-                  stringResource(R.string.action_start_broadcast)
+                text = when {
+                  isStarting -> stringResource(R.string.status_starting)
+                  isPaused -> stringResource(R.string.action_resume_broadcast)
+                  else -> stringResource(R.string.action_start_broadcast)
                 },
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
@@ -568,6 +573,7 @@ private fun PhoneMainContent(
   phoneStageContent: (@Composable () -> Unit)?,
 ) {
   val isLive = broadcastState.status == BroadcastStatus.LIVE
+  val isPaused = broadcastState.status == BroadcastStatus.PAUSED
   val isStarting = broadcastState.status == BroadcastStatus.STARTING
 
   Column(
@@ -624,10 +630,10 @@ private fun PhoneMainContent(
         )
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-          text = if (isStarting) {
-            stringResource(R.string.status_starting)
-          } else {
-            stringResource(R.string.action_start_broadcast)
+          text = when {
+            isStarting -> stringResource(R.string.status_starting)
+            isPaused -> stringResource(R.string.action_resume_broadcast)
+            else -> stringResource(R.string.action_start_broadcast)
           },
           fontSize = 16.sp,
           fontWeight = FontWeight.Bold,
@@ -1352,6 +1358,7 @@ private fun SettingsSheetOrSidePanel(
   cloudBridgeState: CloudBridgeUiState,
   hasOverlayPermission: Boolean,
   isAccessibilityEnabled: Boolean,
+  isIgnoringBatteryOptimizations: Boolean,
   isFloatingButtonHidden: Boolean,
   onFloatingButtonHiddenChange: (Boolean) -> Unit,
   onDismiss: () -> Unit,
@@ -1359,6 +1366,7 @@ private fun SettingsSheetOrSidePanel(
   onRememberBoardsChange: (Boolean) -> Unit,
   onRequestOverlayPermission: () -> Unit,
   onRequestAccessibilityPermission: () -> Unit,
+  onRequestBatteryOptimizationPermission: () -> Unit,
   onOpenConnectionDiagnostics: () -> Unit,
   onRequestResetRememberedBoards: () -> Unit,
   onResolutionScaleChange: (Int) -> Unit,
@@ -1394,6 +1402,7 @@ private fun SettingsSheetOrSidePanel(
             cloudBridgeState = cloudBridgeState,
             hasOverlayPermission = hasOverlayPermission,
             isAccessibilityEnabled = isAccessibilityEnabled,
+            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             isFloatingButtonHidden = isFloatingButtonHidden,
             onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
             onDismiss = onDismiss,
@@ -1401,6 +1410,7 @@ private fun SettingsSheetOrSidePanel(
             onRememberBoardsChange = onRememberBoardsChange,
             onRequestOverlayPermission = onRequestOverlayPermission,
             onRequestAccessibilityPermission = onRequestAccessibilityPermission,
+            onRequestBatteryOptimizationPermission = onRequestBatteryOptimizationPermission,
             onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
             onRequestResetRememberedBoards = onRequestResetRememberedBoards,
             onResolutionScaleChange = onResolutionScaleChange,
@@ -1424,6 +1434,7 @@ private fun SettingsSheetOrSidePanel(
         cloudBridgeState = cloudBridgeState,
         hasOverlayPermission = hasOverlayPermission,
         isAccessibilityEnabled = isAccessibilityEnabled,
+        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
         isFloatingButtonHidden = isFloatingButtonHidden,
         onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
         onDismiss = onDismiss,
@@ -1431,6 +1442,7 @@ private fun SettingsSheetOrSidePanel(
         onRememberBoardsChange = onRememberBoardsChange,
         onRequestOverlayPermission = onRequestOverlayPermission,
         onRequestAccessibilityPermission = onRequestAccessibilityPermission,
+        onRequestBatteryOptimizationPermission = onRequestBatteryOptimizationPermission,
         onOpenConnectionDiagnostics = onOpenConnectionDiagnostics,
         onRequestResetRememberedBoards = onRequestResetRememberedBoards,
         onResolutionScaleChange = onResolutionScaleChange,
@@ -1449,6 +1461,7 @@ private fun SettingsPanelContent(
   cloudBridgeState: CloudBridgeUiState,
   hasOverlayPermission: Boolean,
   isAccessibilityEnabled: Boolean,
+  isIgnoringBatteryOptimizations: Boolean,
   isFloatingButtonHidden: Boolean,
   onFloatingButtonHiddenChange: (Boolean) -> Unit,
   onDismiss: () -> Unit,
@@ -1456,6 +1469,7 @@ private fun SettingsPanelContent(
   onRememberBoardsChange: (Boolean) -> Unit,
   onRequestOverlayPermission: () -> Unit,
   onRequestAccessibilityPermission: () -> Unit,
+  onRequestBatteryOptimizationPermission: () -> Unit,
   onOpenConnectionDiagnostics: () -> Unit,
   onRequestResetRememberedBoards: () -> Unit,
   onResolutionScaleChange: (Int) -> Unit,
@@ -1652,6 +1666,17 @@ private fun SettingsPanelContent(
         actionTag = if (isAccessibilityEnabled) "grant_accessibility_button" else "settings_grant_accessibility_button",
         onRequestPermission = onRequestAccessibilityPermission,
       )
+
+      SettingsPermissionItem(
+        isGranted = isIgnoringBatteryOptimizations,
+        icon = Icons.Outlined.WarningAmber,
+        readyLabel = stringResource(R.string.label_battery_opt_ready),
+        missingLabel = stringResource(R.string.label_battery_opt_missing),
+        hint = stringResource(R.string.hint_battery_opt),
+        actionLabel = stringResource(R.string.action_grant_battery_opt),
+        actionTag = "settings_grant_battery_opt_button",
+        onRequestPermission = onRequestBatteryOptimizationPermission,
+      )
     }
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
@@ -1821,20 +1846,24 @@ private fun SettingsPermissionItem(
 @Composable
 private fun StatusBadge(broadcastState: BroadcastState) {
   val isLive = broadcastState.status == BroadcastStatus.LIVE
+  val isPaused = broadcastState.status == BroadcastStatus.PAUSED
   val hasIp = broadcastState.localIp != null
   val label = when {
     isLive -> stringResource(R.string.status_live)
+    isPaused -> stringResource(R.string.status_paused)
     broadcastState.status == BroadcastStatus.STARTING -> stringResource(R.string.status_starting)
     hasIp -> stringResource(R.string.status_ready)
     else -> stringResource(R.string.status_no_network)
   }
   val container = when {
     isLive -> MaterialTheme.colorScheme.tertiaryContainer
+    isPaused -> MaterialTheme.colorScheme.secondaryContainer
     hasIp -> MaterialTheme.colorScheme.primaryContainer
     else -> MaterialTheme.colorScheme.surfaceVariant
   }
   val contentColor = when {
     isLive -> MaterialTheme.colorScheme.tertiary
+    isPaused -> MaterialTheme.colorScheme.secondary
     hasIp -> MaterialTheme.colorScheme.primary
     else -> MaterialTheme.colorScheme.onSurfaceVariant
   }

@@ -66,6 +66,7 @@ class LanSignalingServer(
   private var streamQualityJob: Job? = null
   private var broadcastStatusJob: Job? = null
   private var audioStatusJob: Job? = null
+  private var tabletScreenJob: Job? = null
   private val inFlightAudioSends = ConcurrentHashMap<String, Boolean>()
 
   var boundPort: Int = 8080
@@ -108,6 +109,9 @@ class LanSignalingServer(
       val audioMsg = WsProtocolMessage.AudioStreamStatus(
         enabled = BroadcastSessionHub.isAudioStreamEnabled.value,
       )
+      val tabletScreenMsg = WsProtocolMessage.TabletScreenState(
+        on = BroadcastSessionHub.isTabletScreenOn.value,
+      )
 
       runCatching {
         session.sendText(SignalingProtocol.encode(statusMsg))
@@ -115,6 +119,7 @@ class LanSignalingServer(
         session.sendText(SignalingProtocol.encode(remoteStatus))
         session.sendText(SignalingProtocol.encode(qualityMsg))
         session.sendText(SignalingProtocol.encode(audioMsg))
+        session.sendText(SignalingProtocol.encode(tabletScreenMsg))
       }
 
       // If signalingBridge is active, also trigger onClientReady so WebRTC negotiation begins
@@ -413,6 +418,18 @@ class LanSignalingServer(
         }
       }
     }
+
+    tabletScreenJob?.cancel()
+    tabletScreenJob = serverScope.launch {
+      BroadcastSessionHub.isTabletScreenOn.collect { screenOn ->
+        val encoded = SignalingProtocol.encode(WsProtocolMessage.TabletScreenState(on = screenOn))
+        for ((_, session) in sessions) {
+          launch {
+            runCatching { session.sendText(encoded) }
+          }
+        }
+      }
+    }
   }
 
   fun sendToSession(clientId: String, message: WsProtocolMessage) {
@@ -440,6 +457,8 @@ class LanSignalingServer(
     broadcastStatusJob = null
     audioStatusJob?.cancel()
     audioStatusJob = null
+    tabletScreenJob?.cancel()
+    tabletScreenJob = null
     inFlightAudioSends.clear()
     sessions.clear()
     BroadcastSessionHub.updateConnectedViewers(0)

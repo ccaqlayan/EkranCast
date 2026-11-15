@@ -173,10 +173,17 @@ class ExampleRobolectricTest {
       shadowOf(android.os.Looper.getMainLooper()).idle()
       assertTrue(BroadcastSessionHub.brushSettings.value.isOverlayInteractiveDraw)
 
-      // Simulate user returning to EkranCast studio screen
+      // Simulate user returning to EkranCast studio screen:
+      // interactive overlay detaches, while 1x1 keep-screen-on window remains attached during LIVE
       BroadcastSessionHub.setAppInForeground(true)
       shadowOf(android.os.Looper.getMainLooper()).idle()
       assertFalse(overlayManager.isOverlayAttached)
+      assertTrue(overlayManager.isKeepScreenOnWindowAttached)
+
+      // Stopping broadcast removes all overlay windows including keep-screen-on window
+      BroadcastSessionHub.setStatus(BroadcastStatus.READY)
+      shadowOf(android.os.Looper.getMainLooper()).idle()
+      assertFalse(overlayManager.isKeepScreenOnWindowAttached)
     } finally {
       overlayManager.release()
     }
@@ -224,10 +231,16 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("broadcast_control_card").assertIsDisplayed()
     composeTestRule.onNodeWithTag("grant_overlay_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("grant_accessibility_button").performScrollTo().assertIsDisplayed()
+
+    // On phone layout (< 560.dp), stream quality presets live inside the Settings sheet
+    composeTestRule.onNodeWithTag("settings_button").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
     composeTestRule.onNodeWithTag("preset_ultra_fast_button").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(50, BroadcastSessionHub.streamQuality.value.resolutionScalePercent)
     assertEquals(50, BroadcastSessionHub.streamQuality.value.qualityPercent)
+    composeTestRule.onNodeWithTag("close_settings_button").performClick()
+    composeTestRule.waitForIdle()
 
     assertFalse(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
     composeTestRule.onNodeWithTag("tool_ephemeral_button").performClick()

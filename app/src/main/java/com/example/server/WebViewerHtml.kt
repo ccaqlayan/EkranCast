@@ -932,14 +932,18 @@ object WebViewerHtml {
 
       function onVideoDimensionsReady() {
         if (video.videoWidth > 0 && video.videoHeight > 0) {
-          currentBroadcastStatus = 'LIVE';
+          if (currentBroadcastStatus !== 'PAUSED') {
+            currentBroadcastStatus = 'LIVE';
+          }
           const btnTopStop = document.getElementById('btnStopBroadcast');
           const btnBarStop = document.getElementById('btnToolbarStopBroadcast');
           if (btnTopStop) btnTopStop.classList.remove('standby');
           if (btnBarStop) btnBarStop.classList.remove('standby');
           videoAspect = video.videoWidth / video.videoHeight;
           resBadge.textContent = video.videoWidth + '×' + video.videoHeight;
-          emptyOverlay.classList.add('hidden');
+          if (!isTabletScreenOff && currentBroadcastStatus !== 'PAUSED') {
+            emptyOverlay.classList.add('hidden');
+          }
           fitStageContainer();
         }
       }
@@ -1009,6 +1013,7 @@ object WebViewerHtml {
         const now = performance.now();
 
         for (const stroke of strokes.values()) {
+          if ((stroke.author || 'TABLET') === 'TABLET') continue;
           const pts = stroke.points;
           if (!pts || pts.length === 0) continue;
 
@@ -1131,6 +1136,7 @@ object WebViewerHtml {
       function eraseLocalAt(pt) {
         let changed = false;
         for (const [id, s] of strokes.entries()) {
+          if ((s.author || 'TABLET') !== 'BROWSER') continue;
           const pts = s.points;
           if (!pts || pts.length === 0) continue;
           const radius = Math.max(0.022, (s.normalizedWidth || 0.005) * 0.8);
@@ -1765,10 +1771,14 @@ object WebViewerHtml {
       let remoteDescSet = false;
       let pendingRemoteIceCandidates = [];
       let currentBroadcastStatus = 'READY';
+      let isTabletScreenOff = false;
       let lastWebRtcRequestAt = 0;
       let liveWatchdogTimer = null;
 
       function requestWebRtcStream(force) {
+        if (isTabletScreenOff || currentBroadcastStatus === 'PAUSED') {
+          return;
+        }
         const now = performance.now();
         if (!force && (now - lastWebRtcRequestAt) < 1800) {
           return;
@@ -1825,7 +1835,7 @@ object WebViewerHtml {
             video.play().catch(() => {});
             onVideoDimensionsReady();
           } else if (pc.connectionState === 'failed') {
-            if (currentBroadcastStatus === 'LIVE') {
+            if (currentBroadcastStatus === 'LIVE' && !isTabletScreenOff) {
               connBadge.className = 'badge connecting';
               connText.textContent = 'Yeniden Bağlanıyor...';
               requestWebRtcStream(false);
@@ -1896,12 +1906,18 @@ object WebViewerHtml {
             applyBroadcastStatusUi(msg.status || 'READY');
             break;
           }
+          case 'tablet_screen': {
+            isTabletScreenOff = (msg.on === false);
+            applyBroadcastStatusUi(currentBroadcastStatus);
+            break;
+          }
           case 'canvas_snapshot': {
             strokes.clear();
             let anyEphemeral = false;
             if (Array.isArray(msg.strokes)) {
               const now = performance.now();
               for (const s of msg.strokes) {
+                s.author = s.author || 'TABLET';
                 if (s.ephemeral) {
                   s.completedAt = now;
                   anyEphemeral = true;
@@ -1982,13 +1998,38 @@ object WebViewerHtml {
         const hint = document.getElementById('overlayHintBox');
         const btnTopStop = document.getElementById('btnStopBroadcast');
         const btnBarStop = document.getElementById('btnToolbarStopBroadcast');
-        const isBroadcastActive = (status === 'LIVE' || status === 'STARTING');
+        const isBroadcastActive = (status === 'LIVE' || status === 'STARTING' || status === 'PAUSED');
         if (btnTopStop) btnTopStop.classList.toggle('standby', !isBroadcastActive);
         if (btnBarStop) btnBarStop.classList.toggle('standby', !isBroadcastActive);
 
         if (liveWatchdogTimer) {
           clearInterval(liveWatchdogTimer);
           liveWatchdogTimer = null;
+        }
+
+        if (status === 'PAUSED') {
+          applyAudioStreamUi(false);
+          connBadge.className = 'badge live';
+          connText.textContent = '⏸ TABLET KİLİTLİ • Yayın Duraklatıldı';
+          emptyOverlay.classList.remove('hidden');
+          spinner.style.display = 'none';
+          badge.classList.add('visible');
+          title.textContent = 'Tablet kilitlendi. Yayını sürdürmek için tabletin kilidini açın.';
+          subtitle.textContent = 'Tahta ile bağlantı açık tutuluyor. Tabletin kilidi açılıp "Yayını Sürdür" onaylandığında yayın kaldığı yerden devam eder.';
+          hint.classList.remove('visible');
+          return;
+        }
+
+        if (isTabletScreenOff) {
+          connBadge.className = 'badge live';
+          connText.textContent = '🌙 EKRAN KAPALI • Bağlantı Aktif';
+          emptyOverlay.classList.remove('hidden');
+          spinner.style.display = 'none';
+          badge.classList.add('visible');
+          title.textContent = 'Tabletin ekranı kapalı. Açınca yayın kaldığı yerden devam eder.';
+          subtitle.textContent = 'Tahta ile bağlantı açık tutuluyor. Tablet ekranı açıldığında görüntü otomatik olarak devam edecektir.';
+          hint.classList.remove('visible');
+          return;
         }
 
         if (status === 'LIVE') {
@@ -2006,7 +2047,7 @@ object WebViewerHtml {
             requestWebRtcStream(false);
           }
           liveWatchdogTimer = setInterval(() => {
-            if (currentBroadcastStatus === 'LIVE' && (!video.srcObject || video.videoWidth === 0)) {
+            if (currentBroadcastStatus === 'LIVE' && !isTabletScreenOff && (!video.srcObject || video.videoWidth === 0)) {
               requestWebRtcStream(false);
             }
           }, 3200);

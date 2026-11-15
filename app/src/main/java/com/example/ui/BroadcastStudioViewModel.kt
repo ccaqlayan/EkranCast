@@ -57,8 +57,11 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   val streamQuality: StateFlow<StreamQualityConfig> = BroadcastSessionHub.streamQuality
   val hasOverlayPermission: StateFlow<Boolean> = BroadcastSessionHub.hasOverlayPermission
   val isAccessibilityEnabled: StateFlow<Boolean> = BroadcastSessionHub.isAccessibilityEnabled
+  val isIgnoringBatteryOptimizations: StateFlow<Boolean> = BroadcastSessionHub.isIgnoringBatteryOptimizations
   val isFloatingButtonHidden: StateFlow<Boolean> = BroadcastSessionHub.isFloatingButtonHidden
   val cloudBridgeState: StateFlow<CloudBridgeUiState> = BroadcastSessionHub.cloudBridgeState
+
+  private val prefs = application.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
 
   private val _stageState = MutableStateFlow(StudioStageUiState())
   val stageState: StateFlow<StudioStageUiState> = _stageState.asStateFlow()
@@ -113,6 +116,23 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
         android.Manifest.permission.RECORD_AUDIO,
       ) == android.content.pm.PackageManager.PERMISSION_GRANTED
     )
+    val pm = app.getSystemService(android.content.Context.POWER_SERVICE) as? android.os.PowerManager
+    val ignoringBatteryOpt = runCatching {
+      pm?.isIgnoringBatteryOptimizations(app.packageName) ?: true
+    }.getOrDefault(true)
+    BroadcastSessionHub.setIgnoringBatteryOptimizations(ignoringBatteryOpt)
+  }
+
+  fun shouldPromptBatteryOptimizationOnce(): Boolean {
+    refreshOverlayPermission()
+    if (BroadcastSessionHub.isIgnoringBatteryOptimizations.value) {
+      return false
+    }
+    return !prefs.getBoolean(KEY_BATTERY_OPT_PROMPT_SHOWN, false)
+  }
+
+  fun markBatteryOptimizationPromptShown() {
+    prefs.edit().putBoolean(KEY_BATTERY_OPT_PROMPT_SHOWN, true).apply()
   }
 
   fun setAudioStreamEnabled(enabled: Boolean) {
@@ -444,7 +464,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
         BroadcastSessionHub.syncEngine.finishStroke(id)
         activeTabletStrokeId = null
       }
-      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint)
+      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint, onlyAuthor = StrokeAuthor.TABLET)
       return
     }
     startNewTabletStroke(normalizedPoint, brush)
@@ -457,7 +477,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
         BroadcastSessionHub.syncEngine.finishStroke(id)
         activeTabletStrokeId = null
       }
-      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint)
+      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint, onlyAuthor = StrokeAuthor.TABLET)
       return
     }
     val strokeId = activeTabletStrokeId
@@ -493,7 +513,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   }
 
   fun undoLastStroke() {
-    BroadcastSessionHub.syncEngine.undoLastStroke()
+    BroadcastSessionHub.syncEngine.undoLastStroke(onlyAuthor = StrokeAuthor.TABLET)
   }
 
   fun clearAllStrokes() {
@@ -509,7 +529,11 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   }
 
   fun onProjectionPermissionDenied(message: String) {
-    BroadcastSessionHub.setStatus(BroadcastStatus.READY, message)
+    if (BroadcastSessionHub.broadcastState.value.status == BroadcastStatus.PAUSED) {
+      BroadcastSessionHub.setStatus(BroadcastStatus.PAUSED, message)
+    } else {
+      BroadcastSessionHub.setStatus(BroadcastStatus.READY, message)
+    }
   }
 
   fun stopBroadcast() {
@@ -528,5 +552,10 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     }
     networkDetector.stopMonitoring()
     super.onCleared()
+  }
+
+  companion object {
+    private const val PREFS_NAME = "ekrancast_studio_prefs"
+    private const val KEY_BATTERY_OPT_PROMPT_SHOWN = "battery_opt_prompt_shown"
   }
 }

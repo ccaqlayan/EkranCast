@@ -148,12 +148,16 @@ class AnnotationSyncEngine {
     point: NormalizedPoint,
     hitRadiusNormalized: Float = 0.024f,
     originClientId: String? = null,
+    onlyAuthor: StrokeAuthor? = null,
   ): List<String> {
     val clamped = point.clamped()
     val removedIds = mutableListOf<String>()
     synchronized(lock) {
       _strokes.update { current ->
         current.filterNot { stroke ->
+          if (onlyAuthor != null && stroke.author != onlyAuthor) {
+            return@filterNot false
+          }
           val hitRadius = maxOf(hitRadiusNormalized, stroke.normalizedWidth * 0.75f)
           val hit = isStrokeHit(stroke.points, clamped, hitRadius)
           if (hit) removedIds.add(stroke.id)
@@ -194,13 +198,22 @@ class AnnotationSyncEngine {
     }
   }
 
-  fun undoLastStroke(originClientId: String? = null): String? {
+  fun undoLastStroke(
+    originClientId: String? = null,
+    onlyAuthor: StrokeAuthor? = StrokeAuthor.TABLET,
+  ): String? {
     var removedId: String? = null
     synchronized(lock) {
       _strokes.update { current ->
         if (current.isEmpty()) return@update current
-        removedId = current.last().id
-        current.dropLast(1)
+        val targetIndex = if (onlyAuthor == null) {
+          current.lastIndex
+        } else {
+          current.indexOfLast { it.author == onlyAuthor }
+        }
+        if (targetIndex < 0) return@update current
+        removedId = current[targetIndex].id
+        current.toMutableList().apply { removeAt(targetIndex) }
       }
     }
     val id = removedId
@@ -255,7 +268,7 @@ class AnnotationSyncEngine {
         removeStrokeById(id = msg.id, originClientId = clientId)
       }
       WsProtocolMessage.StrokeUndo -> {
-        undoLastStroke(originClientId = clientId)
+        undoLastStroke(originClientId = clientId, onlyAuthor = StrokeAuthor.BROWSER)
       }
       WsProtocolMessage.CanvasClear -> {
         clearAll(originClientId = clientId)

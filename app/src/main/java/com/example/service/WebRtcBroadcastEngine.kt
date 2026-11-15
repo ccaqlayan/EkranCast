@@ -248,6 +248,11 @@ class WebRtcBroadcastEngine(
     }.getOrNull()
   }
 
+  fun requestImmediateFrame() {
+    if (!isStarted) return
+    adaptiveObserver?.requestImmediateFrame()
+  }
+
   fun updateCaptureResolutionForOrientation() {
     if (!isStarted) return
     runCatching {

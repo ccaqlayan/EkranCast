@@ -95,6 +95,9 @@ sealed interface WsProtocolMessage {
     val sampleRate: Int,
     val base64Pcm: String,
   ) : WsProtocolMessage
+
+  // Tablet Physical Screen State (on: true/false)
+  data class TabletScreenState(val on: Boolean) : WsProtocolMessage
 }
 
 object SignalingProtocol {
@@ -271,6 +274,10 @@ object SignalingProtocol {
         obj.put("type", "audio_frame")
         obj.put("sr", message.sampleRate)
         obj.put("pcm", message.base64Pcm)
+      }
+      is WsProtocolMessage.TabletScreenState -> {
+        obj.put("type", "tablet_screen")
+        obj.put("on", message.on)
       }
     }
     return obj.toString()
@@ -457,6 +464,9 @@ object SignalingProtocol {
           val pcm = obj.optString("pcm")
           if (pcm.isNotEmpty()) WsProtocolMessage.AudioPcmFrame(sr, pcm) else null
         }
+        "tablet_screen" -> WsProtocolMessage.TabletScreenState(
+          on = obj.optBoolean("on", true),
+        )
         else -> null
       }
     }.getOrNull()

@@ -474,8 +474,103 @@ class ExampleUnitTest {
     BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.READY)
     assertEquals(false, BroadcastSessionHub.isFloatingButtonHidden.value)
   }
+
+  @Test
+  fun singlePlaceStrokeRule_scopesEraserAndUndoByAuthorAndFiltersWebViewer() {
+    val engine = AnnotationSyncEngine()
+
+    // 1. Add a TABLET stroke and a BROWSER stroke at the exact same location
+    engine.startStroke(
+      id = "t_1",
+      author = StrokeAuthor.TABLET,
+      tool = DrawingTool.PEN,
+      colorHex = "#FF3B5C",
+      normalizedWidth = 0.008f,
+      startPoint = NormalizedPoint(0.5f, 0.5f),
+    )
+    engine.finishStroke("t_1")
+
+    engine.startStroke(
+      id = "b_1",
+      author = StrokeAuthor.BROWSER,
+      tool = DrawingTool.PEN,
+      colorHex = "#00E5FF",
+      normalizedWidth = 0.008f,
+      startPoint = NormalizedPoint(0.5f, 0.5f),
+    )
+    engine.finishStroke("b_1")
+
+    assertEquals(2, engine.strokes.value.size)
+
+    // 2. Tablet eraser at (0.5, 0.5) with onlyAuthor = TABLET must ONLY remove "t_1", leaving "b_1"
+    val erasedByTablet = engine.eraseAt(
+      point = NormalizedPoint(0.5f, 0.5f),
+      onlyAuthor = StrokeAuthor.TABLET,
+    )
+    assertEquals(listOf("t_1"), erasedByTablet)
+    assertEquals(listOf("b_1"), engine.strokes.value.map { it.id })
+
+    // 3. Re-add tablet stroke "t_2" after "b_1", then test author-scoped undo
+    engine.startStroke(
+      id = "t_2",
+      author = StrokeAuthor.TABLET,
+      tool = DrawingTool.PEN,
+      colorHex = "#FF3B5C",
+      normalizedWidth = 0.008f,
+      startPoint = NormalizedPoint(0.2f, 0.2f),
+    )
+    engine.finishStroke("t_2")
+    assertEquals(listOf("b_1", "t_2"), engine.strokes.value.map { it.id })
+
+    // Browser sends StrokeUndo -> must undo "b_1" (last BROWSER stroke), NOT "t_2"
+    engine.applyIncomingClientMessage("client_1", WsProtocolMessage.StrokeUndo)
+    assertEquals(listOf("t_2"), engine.strokes.value.map { it.id })
+
+    // Another browser StrokeUndo when no BROWSER strokes remain -> removes nothing, "t_2" stays
+    engine.applyIncomingClientMessage("client_1", WsProtocolMessage.StrokeUndo)
+    assertEquals(listOf("t_2"), engine.strokes.value.map { it.id })
+
+    // Tablet undo -> removes "t_2"
+    val undoneByTablet = engine.undoLastStroke(onlyAuthor = StrokeAuthor.TABLET)
+    assertEquals("t_2", undoneByTablet)
+    assertTrue(engine.strokes.value.isEmpty())
+
+    // 4. clearAll removes both TABLET and BROWSER strokes
+    engine.startStroke("t_3", StrokeAuthor.TABLET, DrawingTool.PEN, "#FF3B5C", 0.008f, NormalizedPoint(0.1f, 0.1f))
+    engine.startStroke("b_3", StrokeAuthor.BROWSER, DrawingTool.PEN, "#00E5FF", 0.008f, NormalizedPoint(0.8f, 0.8f))
+    assertEquals(2, engine.strokes.value.size)
+    engine.clearAll()
+    assertTrue(engine.strokes.value.isEmpty())
+
+    // 5. WebViewerHtml skips TABLET strokes in renderStrokes and eraseLocalAt
+    val html = com.example.server.WebViewerHtml.buildHtml()
+    assertTrue(html.contains("if ((stroke.author || 'TABLET') === 'TABLET') continue;"))
+    assertTrue(html.contains("if ((s.author || 'TABLET') !== 'BROWSER') continue;"))
+  }
+
+  @Test
+  fun tabletScreenStateAndPausedStatus_preserveConnectionAndUpdateWebViewer() {
+    val screenOffMsg = WsProtocolMessage.TabletScreenState(on = false)
+    val screenOnMsg = WsProtocolMessage.TabletScreenState(on = true)
+    assertEquals(false, screenOffMsg.on)
+    assertEquals(true, screenOnMsg.on)
+
+    BroadcastSessionHub.setTabletScreenOn(false)
+    assertEquals(false, BroadcastSessionHub.isTabletScreenOn.value)
+    BroadcastSessionHub.setTabletScreenOn(true)
+    assertEquals(true, BroadcastSessionHub.isTabletScreenOn.value)
+
+    BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.PAUSED)
+    assertEquals(com.example.model.BroadcastStatus.PAUSED, BroadcastSessionHub.broadcastState.value.status)
+
+    BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.READY)
+    assertEquals(com.example.model.BroadcastStatus.READY, BroadcastSessionHub.broadcastState.value.status)
+
+    val html = com.example.server.WebViewerHtml.buildHtml()
+    assertTrue(html.contains("case 'tablet_screen':"))
+    assertTrue(html.contains("Tabletin ekranı kapalı. Açınca yayın kaldığı yerden devam eder."))
+    assertTrue(html.contains("Tablet kilitlendi. Yayını sürdürmek için tabletin kilidini açın."))
+    assertTrue(html.contains("if (isTabletScreenOff || currentBroadcastStatus === 'PAUSED')"))
+  }
 }
-
-
-
 
