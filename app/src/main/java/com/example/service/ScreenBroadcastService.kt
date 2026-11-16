@@ -144,6 +144,7 @@ class ScreenBroadcastService : Service() {
     keyguardManager = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
     wifiManager = applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     networkDetector = NetworkAddressDetector(this)
+    InternalAudioStreamEngine.recoverVolumeIfNeeded(applicationContext)
     audioStreamEngine = InternalAudioStreamEngine(applicationContext)
     overlayManager = SystemOverlayManager(this).also { it.startObserving() }
 

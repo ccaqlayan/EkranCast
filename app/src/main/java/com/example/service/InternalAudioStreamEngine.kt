@@ -274,6 +274,9 @@ class InternalAudioStreamEngine(
           }
           volumeSuppressedByUs = true
           usingMinVolumeStepFallback = false
+          suppressionActiveInProcess = true
+          // Uygulama aktarim sirasinda kapanirsa ses seviyesi bir sonraki acilista geri yuklensin.
+          persistSavedVolume(context, savedMusicVolume, wasMusicStreamMuted)
         }
         audioManager.adjustStreamVolume(
           AudioManager.STREAM_MUSIC,
@@ -309,6 +312,8 @@ class InternalAudioStreamEngine(
       volumeSuppressedByUs = false
       usingMinVolumeStepFallback = false
       savedMusicVolume = null
+      suppressionActiveInProcess = false
+      clearPersistedVolume(context)
 
       if (audioManager != null) {
         runCatching {
@@ -332,6 +337,50 @@ class InternalAudioStreamEngine(
   }
 
   companion object {
+    private const val PREFS_NAME = "ekrancast_audio_prefs"
+    private const val KEY_SAVED_VOLUME = "saved_music_volume"
+    private const val KEY_WAS_MUTED = "was_music_muted"
+
+    /** Bu surecte ses su an bizim tarafimizdan kisik mi? (Kisikken geri yukleme yapilmaz.) */
+    @Volatile
+    private var suppressionActiveInProcess = false
+
+    private fun persistSavedVolume(context: Context, volume: Int?, wasMuted: Boolean) {
+      runCatching {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+          .putInt(KEY_SAVED_VOLUME, volume ?: -1)
+          .putBoolean(KEY_WAS_MUTED, wasMuted)
+          .commit()
+      }
+    }
+
+    private fun clearPersistedVolume(context: Context) {
+      runCatching {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit().clear().apply()
+      }
+    }
+
+    /**
+     * Onceki surec ses aktarimi sirasinda kapandiysa (zorla durdurma, cokme) tabletin muzik sesini
+     * aktarim oncesindeki duzeyine geri getirir. Aktarim bu surecte calisiyorsa hicbir sey yapmaz.
+     */
+    fun recoverVolumeIfNeeded(context: Context) {
+      if (suppressionActiveInProcess) return
+      runCatching {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        if (!prefs.contains(KEY_SAVED_VOLUME)) return
+        val volume = prefs.getInt(KEY_SAVED_VOLUME, -1)
+        val wasMuted = prefs.getBoolean(KEY_WAS_MUTED, false)
+        prefs.edit().clear().apply()
+        if (wasMuted) return
+        val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        audioManager.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, 0)
+        if (volume > 0) {
+          audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0)
+        }
+      }
+    }
+
     private const val TAG = "InternalAudioStream"
     const val SAMPLE_RATE = 24000
     private const val FRAME_DURATION_MS = 40

@@ -63,6 +63,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.BroadcastSessionHub
 import com.example.model.BroadcastStatus
+import com.example.service.InternalAudioStreamEngine
 import com.example.service.RemoteTouchAccessibilityService
 import com.example.ui.BroadcastStudioViewModel
 import com.example.ui.components.BroadcastControlOverlay
@@ -84,6 +85,7 @@ class MainActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()
+    InternalAudioStreamEngine.recoverVolumeIfNeeded(applicationContext)
     handleIncomingIntent(intent)
 
     // Observe BroadcastSessionHub.broadcastState to keep screen on while LIVE or STARTING
