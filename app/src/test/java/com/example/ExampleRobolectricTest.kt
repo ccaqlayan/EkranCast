@@ -352,4 +352,83 @@ class ExampleRobolectricTest {
       server.release()
     }
   }
+
+  @Test
+  fun lanAccessKey_matchesSiteDerivation() {
+    // caqlayan-web server/baglan/baglanManager.ts turet(): sha256("ekrancast-anahtar:" + gizli) ilk 32 karakter
+    val gizli = "0123456789abcdef".repeat(4)
+    assertEquals(
+      "e2020083f616dd50c04ce5715acd1e21",
+      com.example.data.CloudBridgeClient.deriveLanAccessKey(gizli),
+    )
+    assertEquals("Chrome · Windows", LanSignalingServer.describeBrowser(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0 Safari/537.36"
+    ))
+  }
+
+  @Test
+  fun lanServer_requiresKeyOrTabletApprovalBeforeViewing() {
+    val key = "e2020083f616dd50c04ce5715acd1e21"
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { key })
+    val client = okhttp3.OkHttpClient()
+    fun open(query: String): Pair<okhttp3.WebSocket, java.util.concurrent.LinkedBlockingQueue<String>> {
+      val inbox = java.util.concurrent.LinkedBlockingQueue<String>()
+      val ws = client.newWebSocket(
+        okhttp3.Request.Builder().url("ws://127.0.0.1:${server.boundPort}/ws$query").build(),
+        object : okhttp3.WebSocketListener() {
+          override fun onMessage(webSocket: okhttp3.WebSocket, text: String) {
+            inbox.add(text)
+          }
+          override fun onClosing(webSocket: okhttp3.WebSocket, code: Int, reason: String) {
+            inbox.add("CLOSED")
+          }
+          override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {
+            inbox.add("CLOSED")
+          }
+        },
+      )
+      return ws to inbox
+    }
+    fun next(inbox: java.util.concurrent.LinkedBlockingQueue<String>): String =
+      inbox.poll(5, java.util.concurrent.TimeUnit.SECONDS) ?: "TIMEOUT"
+    fun type(raw: String): String = runCatching { org.json.JSONObject(raw).optString("type") }.getOrDefault(raw)
+
+    try {
+      server.start(preferredPort = 18093)
+
+      // 1) Dogru anahtarla onaysiz girilir: ilk ileti yayin durumu.
+      val (wsKey, inKey) = open("?a=$key")
+      assertEquals("broadcast_status", type(next(inKey)))
+      assertTrue(BroadcastSessionHub.pendingViewerRequests.value.isEmpty())
+      wsKey.close(1000, null)
+
+      // 2) Yanlis anahtar: onay bekler; reddedilince auth_denied ve baglanti kapanir.
+      val (_, inWrong) = open("?a=00000000000000000000000000000000")
+      assertEquals("auth_pending", type(next(inWrong)))
+      val pending = BroadcastSessionHub.pendingViewerRequests.value.single()
+      assertEquals("127.0.0.1", pending.address)
+      server.resolvePendingViewer(pending.id, approved = false)
+      assertEquals("auth_denied", type(next(inWrong)))
+      assertEquals("CLOSED", next(inWrong))
+
+      // 3) Anahtarsiz: onaylaninca jeton gelir, ardindan normal iletiler akar.
+      val (wsNone, inNone) = open("")
+      assertEquals("auth_pending", type(next(inNone)))
+      server.resolvePendingViewer(BroadcastSessionHub.pendingViewerRequests.value.single().id, approved = true)
+      val ok = org.json.JSONObject(next(inNone))
+      assertEquals("auth_ok", ok.getString("type"))
+      val token = ok.getString("j")
+      assertEquals("broadcast_status", type(next(inNone)))
+      wsNone.close(1000, null)
+
+      // 4) Jetonla yeniden baglanan sekme tekrar onay beklemez.
+      val (wsToken, inToken) = open("?j=$token")
+      assertEquals("broadcast_status", type(next(inToken)))
+      wsToken.close(1000, null)
+      assertTrue(BroadcastSessionHub.pendingViewerRequests.value.isEmpty())
+    } finally {
+      server.release()
+      client.dispatcher.executorService.shutdown()
+    }
+  }
 }

@@ -17,9 +17,19 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+
+/** Anahtarsiz baglanmak isteyen, tablette onay bekleyen bir tarayici. */
+data class PendingViewerRequest(
+  val id: String,
+  val address: String,
+  val browser: String,
+)
 
 object BroadcastSessionHub {
   val syncEngine = AnnotationSyncEngine()
@@ -27,12 +37,72 @@ object BroadcastSessionHub {
 
   private val hubScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+  /** Uygulama arkadayken ve yayin yokken yerel sunucu bu sure sonunda kapanir. */
+  private const val IDLE_SERVER_STOP_DELAY_MS = 60_000L
+
+  @Volatile
+  private var lanServerStoppedForIdle = false
+
   init {
     hubScope.launch {
       while (isActive) {
         delay(500L)
         syncEngine.pruneExpiredEphemeralStrokes()
       }
+    }
+  }
+
+  private val _pendingViewerRequests = MutableStateFlow<List<PendingViewerRequest>>(emptyList())
+  val pendingViewerRequests: StateFlow<List<PendingViewerRequest>> = _pendingViewerRequests.asStateFlow()
+
+  fun addPendingViewerRequest(request: PendingViewerRequest) {
+    _pendingViewerRequests.update { it + request }
+  }
+
+  fun removePendingViewerRequest(id: String) {
+    _pendingViewerRequests.update { list -> list.filterNot { it.id == id } }
+  }
+
+  fun approveViewer(id: String) {
+    lanServer.resolvePendingViewer(id, approved = true)
+  }
+
+  fun rejectViewer(id: String) {
+    lanServer.resolvePendingViewer(id, approved = false)
+  }
+
+  /** Yerel sunucuya onaysiz giris anahtari; bulut koprusu henuz kurulmadiysa null (yalnizca onayla girilir). */
+  fun currentLanAccessKey(): String? = cloudBridgeClientInstance?.let { client ->
+    runCatching { client.lanAccessKey() }.getOrNull()
+  }
+
+  private fun isBroadcastActive(status: BroadcastStatus): Boolean =
+    status == BroadcastStatus.LIVE || status == BroadcastStatus.STARTING || status == BroadcastStatus.PAUSED
+
+  /**
+   * Uygulama arkadayken ve yayin yokken yerel sunucu bir dakika sonra kapatilir (okul agindan kimse
+   * tablete ulasamasin); uygulama one gelince ya da yayin baslayinca yeniden acilir.
+   */
+  private fun startIdleServerWatcher() {
+    hubScope.launch {
+      combine(isAppInForeground, broadcastState) { foreground, state ->
+        foreground || isBroadcastActive(state.status)
+      }
+        .distinctUntilChanged()
+        .collectLatest { needed ->
+          if (needed) {
+            if (lanServerStoppedForIdle) {
+              lanServerStoppedForIdle = false
+              runCatching { lanServer.ensureStarted(broadcastState.value.port) }
+            }
+          } else {
+            delay(IDLE_SERVER_STOP_DELAY_MS)
+            if (lanServer.isRunning) {
+              lanServerStoppedForIdle = true
+              lanServer.stop()
+            }
+          }
+        }
     }
   }
 
@@ -85,6 +155,8 @@ object BroadcastSessionHub {
       } else {
         val created = CloudBridgeClient(context.applicationContext)
         cloudBridgeClientInstance = created
+        startIdleServerWatcher()
+        com.example.service.ViewerApprovalPrompter.start(context.applicationContext)
         hubScope.launch {
           created.uiState.collect { state ->
             _cloudBridgeState.value = state
@@ -266,6 +338,8 @@ object BroadcastSessionHub {
   }
 
   fun handleRemoteControlMessage(msg: WsProtocolMessage): Boolean {
+    // Uzaktan dokunma yalnizca yayin sirasinda; yayin yokken tablete disaridan dokunulamaz.
+    if (_broadcastState.value.status != BroadcastStatus.LIVE) return false
     val service = RemoteTouchAccessibilityService.activeInstance ?: return false
     if (_brushSettings.value.isOverlayInteractiveDraw) {
       setOverlayInteractiveDraw(false)

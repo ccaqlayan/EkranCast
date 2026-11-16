@@ -2,6 +2,7 @@ package com.example.server
 
 import com.example.data.AnnotationSyncEngine
 import com.example.data.BroadcastSessionHub
+import com.example.data.PendingViewerRequest
 import com.example.model.SignalingProtocol
 import com.example.model.WsProtocolMessage
 import io.ktor.http.ContentType
@@ -23,10 +24,13 @@ import io.ktor.websocket.Frame
 import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,6 +40,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 interface WebRtcSignalingBridge {
@@ -107,6 +112,7 @@ private class ViewerOutbox(
 class LanSignalingServer(
   private val syncEngine: AnnotationSyncEngine,
   initialSignalingBridge: WebRtcSignalingBridge? = null,
+  private val accessKeyProvider: () -> String? = { BroadcastSessionHub.currentLanAccessKey() },
 ) {
   private val lock = Any()
   private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -126,6 +132,12 @@ class LanSignalingServer(
   private var audioStatusJob: Job? = null
   private var tabletScreenJob: Job? = null
   private var inkMirrorJob: Job? = null
+
+  /** Tablette onaylanan tarayicilara verilen jetonlar; uygulama sureci boyunca gecerli. */
+  private val approvedTokens: MutableSet<String> = ConcurrentHashMap.newKeySet()
+  private val pendingDecisions = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+  private val requestTimesByAddress = HashMap<String, ArrayDeque<Long>>()
+  private val secureRandom = SecureRandom()
 
   var boundPort: Int = 8080
     private set
@@ -277,6 +289,14 @@ class LanSignalingServer(
 
         webSocket("/ws") {
           val clientId = UUID.randomUUID().toString()
+          val accessKey = call.request.queryParameters["a"]
+          val approvalToken = call.request.queryParameters["j"]
+          if (!isAuthorized(accessKey, approvalToken)) {
+            val address = call.request.local.remoteAddress
+            val browser = describeBrowser(call.request.headers["User-Agent"])
+            val newToken = awaitViewerApproval(this, clientId, address, browser) ?: return@webSocket
+            send(authOkMessage(newToken))
+          }
           val ktorSession = object : ViewerSession {
             override val clientId: String = clientId
             override suspend fun sendText(raw: String) {
@@ -302,6 +322,98 @@ class LanSignalingServer(
       }
     }
   }
+
+  /** Anahtar (karekodla/hatirlanan tabletle gelen) ya da daha once onaylanmis jeton varsa onaysiz girilir. */
+  internal fun isAuthorized(accessKey: String?, approvalToken: String?): Boolean {
+    val expected = accessKeyProvider()
+    if (!accessKey.isNullOrEmpty() && expected != null &&
+      MessageDigest.isEqual(accessKey.toByteArray(), expected.toByteArray())
+    ) {
+      return true
+    }
+    return !approvalToken.isNullOrEmpty() && approvalToken in approvedTokens
+  }
+
+  /** Ayni adresten dakikada en cok [MAX_REQUESTS_PER_MINUTE] onay istegi. */
+  internal fun allowApprovalRequestFrom(address: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    synchronized(requestTimesByAddress) {
+      val times = requestTimesByAddress.getOrPut(address) { ArrayDeque() }
+      while (times.isNotEmpty() && nowMs - times.first() > 60_000L) times.removeFirst()
+      if (times.size >= MAX_REQUESTS_PER_MINUTE) return false
+      times.addLast(nowMs)
+      return true
+    }
+  }
+
+  /**
+   * Anahtarsiz baglanan tarayiciyi tablette onaya sunar. Onaylanirsa yeni jetonu, reddedilir,
+   * zaman asimina ugrar ya da tarayici ayrilirsa null doner (bu durumda baglanti kapatilmistir).
+   */
+  private suspend fun awaitViewerApproval(
+    ws: DefaultWebSocketServerSession,
+    clientId: String,
+    address: String,
+    browser: String,
+  ): String? {
+    if (!allowApprovalRequestFrom(address)) {
+      denyAndClose(ws, "cok_fazla_istek")
+      return null
+    }
+    val decision = CompletableDeferred<Boolean>()
+    val accepted = synchronized(pendingDecisions) {
+      if (pendingDecisions.size >= MAX_PENDING_APPROVALS) {
+        false
+      } else {
+        pendingDecisions[clientId] = decision
+        true
+      }
+    }
+    if (!accepted) {
+      denyAndClose(ws, "mesgul")
+      return null
+    }
+    BroadcastSessionHub.addPendingViewerRequest(PendingViewerRequest(clientId, address, browser))
+    try {
+      runCatching { ws.send("""{"type":"auth_pending"}""") }
+      // Bekleme sirasinda tarayicinin iletileri islenmez; yalnizca baglantinin kopup kopmadigi izlenir.
+      val drain = ws.launch {
+        try {
+          for (ignored in ws.incoming) Unit
+        } finally {
+          decision.complete(false)
+        }
+      }
+      val approved = withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { decision.await() }
+      drain.cancel()
+      if (approved != true) {
+        denyAndClose(ws, if (approved == null) "zaman_asimi" else "reddedildi")
+        return null
+      }
+      val token = newApprovalToken()
+      approvedTokens.add(token)
+      return token
+    } finally {
+      pendingDecisions.remove(clientId)
+      BroadcastSessionHub.removePendingViewerRequest(clientId)
+    }
+  }
+
+  private suspend fun denyAndClose(ws: DefaultWebSocketServerSession, reason: String) {
+    runCatching { ws.send("""{"type":"auth_denied","reason":"$reason"}""") }
+    runCatching { ws.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, reason)) }
+  }
+
+  fun resolvePendingViewer(id: String, approved: Boolean) {
+    pendingDecisions[id]?.complete(approved)
+  }
+
+  private fun newApprovalToken(): String {
+    val bytes = ByteArray(16)
+    secureRandom.nextBytes(bytes)
+    return bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+  }
+
+  private fun authOkMessage(token: String): String = """{"type":"auth_ok","j":"$token"}"""
 
   fun handleRawClientFrame(
     clientId: String,
@@ -478,6 +590,9 @@ class LanSignalingServer(
       outbox.cancelNow()
     }
     sessions.clear()
+    for ((_, decision) in pendingDecisions) {
+      decision.complete(false)
+    }
     BroadcastSessionHub.updateConnectedViewers(0)
     runCatching { engine?.stop(gracePeriodMillis = 150, timeoutMillis = 400) }
     engine = null
@@ -491,5 +606,31 @@ class LanSignalingServer(
 
   companion object {
     const val REMOTE_CLIENT_PREFIX = "kopru:"
+    private const val MAX_PENDING_APPROVALS = 3
+    private const val MAX_REQUESTS_PER_MINUTE = 5
+    private const val APPROVAL_TIMEOUT_MS = 60_000L
+
+    /** Onay ekraninda gosterilecek kisa tarayici adi, or. "Chrome · Windows". */
+    internal fun describeBrowser(userAgent: String?): String {
+      val ua = userAgent.orEmpty()
+      val browser = when {
+        ua.contains("Edg/") -> "Edge"
+        ua.contains("OPR/") -> "Opera"
+        ua.contains("Firefox/") -> "Firefox"
+        ua.contains("Chrome/") -> "Chrome"
+        ua.contains("Safari/") -> "Safari"
+        else -> "Tarayıcı"
+      }
+      val os = when {
+        ua.contains("Windows") -> "Windows"
+        ua.contains("Android") -> "Android"
+        ua.contains("iPhone") || ua.contains("iPad") -> "iOS"
+        ua.contains("CrOS") -> "ChromeOS"
+        ua.contains("Mac OS") -> "macOS"
+        ua.contains("Linux") -> "Linux"
+        else -> null
+      }
+      return if (os != null) "$browser · $os" else browser
+    }
   }
 }

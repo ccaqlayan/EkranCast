@@ -197,6 +197,7 @@ fun BroadcastStudioRoute(
   onConsumeResumeRequest: () -> Unit = {},
 ) {
   val context = LocalContext.current
+  val pendingViewerRequests by BroadcastSessionHub.pendingViewerRequests.collectAsStateWithLifecycle()
   val broadcastState by viewModel.broadcastState.collectAsStateWithLifecycle()
   val strokes by viewModel.strokes.collectAsStateWithLifecycle()
   val tabletStrokes = remember(strokes) {
@@ -679,6 +680,33 @@ fun BroadcastStudioRoute(
       onSubmitCode = viewModel::submitBoardPairingCode,
       onInvalidQrScanned = viewModel::onInvalidQrScanned,
       onBrowserFallbackConnect = viewModel::launchManualBrowserFallback,
+    )
+  }
+
+  // Adresi elle yazilan bir tarayici baglanmak istiyor: tablette onay.
+  pendingViewerRequests.firstOrNull()?.let { request ->
+    AlertDialog(
+      onDismissRequest = { },
+      title = { Text(stringResource(R.string.viewer_approval_title)) },
+      text = {
+        Text(stringResource(R.string.viewer_approval_body, request.address, request.browser))
+      },
+      confirmButton = {
+        TextButton(
+          onClick = { BroadcastSessionHub.approveViewer(request.id) },
+          modifier = Modifier.testTag("dialog_approve_viewer_button"),
+        ) {
+          Text(stringResource(R.string.viewer_approval_allow))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { BroadcastSessionHub.rejectViewer(request.id) },
+          modifier = Modifier.testTag("dialog_reject_viewer_button"),
+        ) {
+          Text(stringResource(R.string.viewer_approval_deny))
+        }
+      },
     )
   }
 

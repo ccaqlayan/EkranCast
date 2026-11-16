@@ -53,6 +53,10 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <receiver
+            android:name=".service.ViewerApprovalReceiver"
+            android:exported="false" />
+
         <service
             android:name=".service.RemoteTouchAccessibilityService"
             android:directBootAware="true"

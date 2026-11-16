@@ -1647,6 +1647,30 @@ object WebViewerHtml {
             }
             break;
           }
+          case 'auth_pending': {
+            showAuthOverlay(
+              'Tablette onay bekleniyor...',
+              'Tabletteki EkranCast penceresinde "İzin ver" düğmesine dokunun.',
+              true
+            );
+            break;
+          }
+          case 'auth_ok': {
+            if (msg.j) {
+              try { sessionStorage.setItem(AUTH_TOKEN_KEY, String(msg.j)); } catch (_) {}
+            }
+            showAuthOverlay('Tablete Bağlanılıyor...', 'Onay alındı.', true);
+            break;
+          }
+          case 'auth_denied': {
+            authDenied = true;
+            let reasonText = 'Tablet bağlantıyı reddetti. Yeniden denemek için sayfayı yenileyin.';
+            if (msg.reason === 'zaman_asimi') reasonText = 'Tabletten yanıt gelmedi. Yeniden denemek için sayfayı yenileyin.';
+            else if (msg.reason === 'cok_fazla_istek') reasonText = 'Çok sık denendi. Bir dakika bekleyip sayfayı yenileyin.';
+            else if (msg.reason === 'mesgul') reasonText = 'Tablette bekleyen başka bağlantı istekleri var. Biraz sonra sayfayı yenileyin.';
+            showAuthOverlay('Bağlantıya izin verilmedi', reasonText, false);
+            break;
+          }
           case 'pong': {
             const rtt = Math.max(1, Date.now() - Number(msg.ts || Date.now()));
             lastRttMs = rtt;
@@ -1806,10 +1830,39 @@ object WebViewerHtml {
       }
 
       let hasDisconnectedOnce = false;
+      const AUTH_TOKEN_KEY = 'ekrancast_j';
+      let authDenied = false;
+
+      // Site karekod/kodla yonlendirirken tabletin erisim anahtarini adrese #a= ile ekler; elle yazilan adreste
+      // anahtar yoktur, tablette onay istenir ve onaylaninca verilen jeton bu sekme icin saklanir.
+      function buildWsUrl() {
+        if (window.EKRANCAST_WS_URL) return window.EKRANCAST_WS_URL;
+        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+        const params = [];
+        const keyMatch = /(?:^#|&)a=([0-9a-f]{32})/.exec(location.hash || '');
+        if (keyMatch) params.push('a=' + keyMatch[1]);
+        let token = null;
+        try { token = sessionStorage.getItem(AUTH_TOKEN_KEY); } catch (_) {}
+        if (token) params.push('j=' + encodeURIComponent(token));
+        return proto + '//' + location.host + '/ws' + (params.length ? '?' + params.join('&') : '');
+      }
+
+      function showAuthOverlay(titleText, subtitleText, spinning) {
+        emptyOverlay.classList.remove('hidden');
+        const spinner = document.getElementById('overlaySpinner');
+        const badge = document.getElementById('standbySuccessBadge');
+        const title = document.getElementById('overlayTitle');
+        const subtitle = document.getElementById('overlaySubtitle');
+        const hint = document.getElementById('overlayHintBox');
+        if (spinner) spinner.style.display = spinning ? 'block' : 'none';
+        if (badge) badge.classList.remove('visible');
+        if (title) title.textContent = titleText;
+        if (subtitle) subtitle.textContent = subtitleText;
+        if (hint) hint.classList.remove('visible');
+      }
 
       function connectWebSocket() {
-        const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-        ws = new WebSocket(window.EKRANCAST_WS_URL || (proto + '//' + location.host + '/ws'));
+        ws = new WebSocket(buildWsUrl());
 
         ws.onopen = () => {
           if (hasDisconnectedOnce) {
@@ -1831,6 +1884,13 @@ object WebViewerHtml {
         };
 
         ws.onclose = () => {
+          if (authDenied) {
+            // Tablet reddetti: kendiliginden yeniden istek gonderilmez (tablete istek yagmasin).
+            if (pingTimer) clearInterval(pingTimer);
+            connBadge.className = 'badge connecting';
+            connText.textContent = 'İzin verilmedi';
+            return;
+          }
           hasDisconnectedOnce = true;
           if (liveWatchdogTimer) {
             clearInterval(liveWatchdogTimer);

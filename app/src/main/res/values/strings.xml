@@ -150,5 +150,9 @@
     <string name="label_battery_opt_missing">Pil Kısıtlamasını Kaldır</string>
     <string name="hint_battery_opt">Ekran kapalıyken bağlantının kopmaması için pil kısıtlamasını kaldırın.</string>
     <string name="action_grant_battery_opt">Kaldır</string>
+    <string name="viewer_approval_title">Bir tarayıcı bağlanmak istiyor</string>
+    <string name="viewer_approval_body">%1$s adresindeki %2$s tablet ekranınızı izlemek ve yönetmek istiyor. Tahtaya adresi siz yazmadıysanız reddedin.</string>
+    <string name="viewer_approval_allow">İzin ver</string>
+    <string name="viewer_approval_deny">Reddet</string>
+    <string name="notif_approval_channel_name">Bağlantı onayları</string>
 </resources>
-

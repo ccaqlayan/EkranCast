@@ -160,6 +160,12 @@ class CloudBridgeClient(
     }
   }
 
+  /**
+   * Yerel sunucuya onaysiz girmeyi saglayan anahtar. Site tahtaya ayni degeri `anahtar` olarak verir
+   * (caqlayan-web server/baglan/baglanManager.ts `turet`), tahta da yonlendirirken adrese `#a=` ile ekler.
+   */
+  fun lanAccessKey(): String = deriveLanAccessKey(getOrCreateGizli())
+
   private fun loadSavedTabletName(): String {
     val saved = prefs.getString(KEY_TABLET_NAME, null)?.trim().orEmpty()
     return if (saved.isNotEmpty()) saved.take(MAX_TABLET_NAME_LENGTH) else defaultDeviceTabletName()
@@ -833,6 +839,19 @@ class CloudBridgeClient(
         sb.append(HEX_CHARS[v and 0x0F])
       }
       return sb.toString()
+    }
+
+    /** sha256("ekrancast-anahtar:" + gizli) onaltilik yazimin ilk 32 karakteri (sitedeki `turet` ile ayni). */
+    fun deriveLanAccessKey(gizli: String): String {
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("ekrancast-anahtar:$gizli".toByteArray(Charsets.UTF_8))
+      val sb = StringBuilder(64)
+      for (b in digest) {
+        val v = b.toInt() and 0xFF
+        sb.append(HEX_CHARS[v ushr 4])
+        sb.append(HEX_CHARS[v and 0x0F])
+      }
+      return sb.substring(0, 32)
     }
 
     fun isValidGizliHex(value: String?): Boolean {
