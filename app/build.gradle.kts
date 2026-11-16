@@ -17,8 +17,8 @@ android {
     minSdk = 24
     targetSdk = 36
     // Surum kurali AGENTS.md dosyasinda. versionCode = X*10000 + Y*100 + Z
-    versionCode = 10007
-    versionName = "1.0.7"
+    versionCode = 10008
+    versionName = "1.0.8"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

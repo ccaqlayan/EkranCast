@@ -17,6 +17,7 @@ import android.view.Display
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityManager
+import androidx.annotation.RequiresApi
 import com.example.data.BroadcastSessionHub
 import com.example.model.NormalizedPoint
 import com.example.model.SystemNavKey
@@ -35,6 +36,10 @@ class RemoteTouchAccessibilityService : AccessibilityService() {
   private val streamPointQueue = ArrayDeque<Pair<Float, Float>>()
   private var streamEndRequested = false
   private var pendingNewStrokeStart: Pair<Pair<Float, Float>, Pair<Float, Float>>? = null
+
+  // Android 7 (API 24-25): kesintisiz hareket yok; noktalar biriktirilir, parmak kalkinca tek kaydirma gonderilir.
+  private val legacyStreamPoints = ArrayList<NormalizedPoint>()
+  private var legacyStreamStartedAtMs = 0L
 
   override fun onCreate() {
     super.onCreate()
@@ -151,6 +156,52 @@ class RemoteTouchAccessibilityService : AccessibilityService() {
     point: NormalizedPoint,
     startPoint: NormalizedPoint?,
   ): Boolean {
+    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      performContinuousTouchStream(phase, point, startPoint)
+    } else {
+      performLegacyTouchStream(phase, point, startPoint)
+    }
+  }
+
+  private fun performLegacyTouchStream(
+    phase: TouchStreamPhase,
+    point: NormalizedPoint,
+    startPoint: NormalizedPoint?,
+  ): Boolean {
+    val action = Runnable {
+      when (phase) {
+        TouchStreamPhase.START -> {
+          legacyStreamPoints.clear()
+          legacyStreamStartedAtMs = SystemClock.uptimeMillis()
+          startPoint?.let { legacyStreamPoints.add(it) }
+          legacyStreamPoints.add(point)
+        }
+        TouchStreamPhase.MOVE -> {
+          if (legacyStreamPoints.size < LEGACY_STREAM_MAX_POINTS) legacyStreamPoints.add(point)
+        }
+        TouchStreamPhase.END -> {
+          legacyStreamPoints.add(point)
+          val points = legacyStreamPoints.toList()
+          legacyStreamPoints.clear()
+          val elapsed = SystemClock.uptimeMillis() - legacyStreamStartedAtMs
+          if (points.size >= 2) {
+            performSwipe(points, elapsed)
+          } else {
+            performTap(points.first())
+          }
+        }
+      }
+    }
+    if (Looper.myLooper() == Looper.getMainLooper()) action.run() else mainHandler.post(action)
+    return true
+  }
+
+  @RequiresApi(Build.VERSION_CODES.O)
+  private fun performContinuousTouchStream(
+    phase: TouchStreamPhase,
+    point: NormalizedPoint,
+    startPoint: NormalizedPoint?,
+  ): Boolean {
     val (screenW, screenH) = queryPhysicalScreenSize()
     val targetX = (point.x.coerceIn(0.002f, 0.998f) * screenW).roundToInt().toFloat()
     val targetY = (point.y.coerceIn(0.002f, 0.998f) * screenH).roundToInt().toFloat()
@@ -207,6 +258,7 @@ class RemoteTouchAccessibilityService : AccessibilityService() {
     return true
   }
 
+  @RequiresApi(Build.VERSION_CODES.O)
   private fun beginFreshContinuousStroke(
     initialX: Float,
     initialY: Float,
@@ -234,6 +286,7 @@ class RemoteTouchAccessibilityService : AccessibilityService() {
     }
   }
 
+  @RequiresApi(Build.VERSION_CODES.O)
   private fun dispatchNextContinuousSegment(screenW: Float) {
     if (isStreamSegmentInFlight) return
 
@@ -498,6 +551,7 @@ class RemoteTouchAccessibilityService : AccessibilityService() {
     private const val TAP_DURATION_MS = 45L
     private const val LONG_PRESS_DURATION_MS = 600L
     private const val STREAM_STEP_DURATION_MS = 34L
+    private const val LEGACY_STREAM_MAX_POINTS = 400
     private const val STREAM_FINISH_DURATION_MS = 22L
     private const val STREAM_IDLE_TIMEOUT_MS = 1600L
 
