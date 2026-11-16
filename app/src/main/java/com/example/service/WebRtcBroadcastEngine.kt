@@ -18,6 +18,7 @@ import com.example.server.WebRtcSignalingBridge
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -120,6 +121,26 @@ class WebRtcBroadcastEngine(
     Thread(r, "EkranCast-WebRtcEngine").apply { isDaemon = true }
   }
 
+  /**
+   * Isi motorun tek is parcacigina verir. Yayin durdurulurken WebRTC geri cagrilari kapanmis kuyruga
+   * is gondermeye calisirsa hata firlatilmaz, is sessizce birakilir (yoksa WebRTC is parcaciginda cokme olur).
+   */
+  private fun runOnEngine(block: () -> Unit) {
+    try {
+      engineExecutor.execute(block)
+    } catch (_: RejectedExecutionException) {
+    }
+  }
+
+  /** Bir izleyicinin baglantisini kapatir ve yerel WebRTC nesnesini serbest birakir. */
+  private fun disposePeer(clientId: String, expected: PeerConnection? = null) {
+    val current = peers[clientId] ?: return
+    if (expected != null && current !== expected) return
+    peers.remove(clientId)
+    videoSenders.remove(clientId)
+    runCatching { current.dispose() }
+  }
+
   private var eglBase: EglBase? = null
   private var factory: PeerConnectionFactory? = null
   private var surfaceTextureHelper: SurfaceTextureHelper? = null
@@ -211,8 +232,8 @@ class WebRtcBroadcastEngine(
         if (isStaticDetailBoostActive != boostActive) {
           isStaticDetailBoostActive = boostActive
           runCatching {
-            engineExecutor.execute {
-              if (!isStarted) return@execute
+            runOnEngine {
+              if (!isStarted) return@runOnEngine
               val cfg = BroadcastSessionHub.streamQuality.value.sanitized()
               for ((_, sender) in videoSenders) {
                 applyEncodingParametersToSender(sender, cfg, boostActive)
@@ -256,12 +277,12 @@ class WebRtcBroadcastEngine(
   fun updateCaptureResolutionForOrientation() {
     if (!isStarted) return
     runCatching {
-      engineExecutor.execute {
-        if (!isStarted) return@execute
+      runOnEngine {
+        if (!isStarted) return@runOnEngine
         refreshPhysicalDisplayMetrics()
         val (baseW, baseH) = computeBaseCaptureDimensions()
         if (baseW == lastBaseCaptureWidth && baseH == lastBaseCaptureHeight) {
-          return@execute
+          return@runOnEngine
         }
         lastBaseCaptureWidth = baseW
         lastBaseCaptureHeight = baseH
@@ -326,7 +347,9 @@ class WebRtcBroadcastEngine(
             latch.countDown()
           }
         }
-        latch.await(800L, TimeUnit.MILLISECONDS)
+        if (!latch.await(800L, TimeUnit.MILLISECONDS)) {
+          throw IllegalStateException("Yakalama yuzeyi 800 ms icinde yeniden boyutlandirilamadi")
+        }
         resizeError?.let { throw it }
         true
       } else {
@@ -362,8 +385,8 @@ class WebRtcBroadcastEngine(
     if (!isStarted) return
     val sanitized = config.sanitized()
     runCatching {
-      engineExecutor.execute {
-        if (!isStarted) return@execute
+      runOnEngine {
+        if (!isStarted) return@runOnEngine
         val (targetW, targetH) = computeAlignedDimensions(sanitized.resolutionScalePercent)
         adaptiveObserver?.updateTargetFormat(targetW, targetH, sanitized.fps)
         for ((_, sender) in videoSenders) {
@@ -411,10 +434,10 @@ class WebRtcBroadcastEngine(
   override fun onClientReady(clientId: String, sendToClient: (WsProtocolMessage) -> Unit) {
     if (!isStarted) return
     runCatching {
-      engineExecutor.execute {
-        if (!isStarted) return@execute
-        val pcFactory = factory ?: return@execute
-        val track = localVideoTrack ?: return@execute
+      runOnEngine {
+        if (!isStarted) return@runOnEngine
+        val pcFactory = factory ?: return@runOnEngine
+        val track = localVideoTrack ?: return@runOnEngine
 
         val now = SystemClock.elapsedRealtime()
         val existingPeer = peers[clientId]
@@ -426,13 +449,12 @@ class WebRtcBroadcastEngine(
             iceState != PeerConnection.IceConnectionState.CLOSED &&
             iceState != PeerConnection.IceConnectionState.DISCONNECTED
           ) {
-            return@execute
+            return@runOnEngine
           }
         }
         lastOfferCreatedAtMs[clientId] = now
 
-        videoSenders.remove(clientId)
-        peers.remove(clientId)?.let { runCatching { it.close() } }
+        disposePeer(clientId)
 
         val rtcConfig = PeerConnection.RTCConfiguration(emptyList()).apply {
           sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -462,7 +484,7 @@ class WebRtcBroadcastEngine(
                   sdpMLineIndex = candidate.sdpMLineIndex,
                   candidate = candidate.sdp,
                 )
-                engineExecutor.execute {
+                runOnEngine {
                   if (offerDispatched) {
                     sendToClient(iceMsg)
                   } else {
@@ -480,7 +502,7 @@ class WebRtcBroadcastEngine(
             override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out MediaStream>?) = Unit
             override fun onTrack(transceiver: RtpTransceiver?) = Unit
           },
-        ) ?: return@execute
+        ) ?: return@runOnEngine
 
         peers[clientId] = peer
 
@@ -497,14 +519,23 @@ class WebRtcBroadcastEngine(
           mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "false"))
         }
 
+        // Teklif kurulamazsa bu izleyicinin baglantisi birakilir; izleme sayfasi kisa sure sonra yeniden ister.
+        val dropPeerOnFailure = {
+          runOnEngine {
+            lastOfferCreatedAtMs.remove(clientId)
+            disposePeer(clientId, expected = peer)
+          }
+        }
+
         peer.createOffer(
-          object : SimpleSdpObserver() {
+          object : SimpleSdpObserver("Teklif olusturma", onFailure = dropPeerOnFailure) {
             override fun onCreateSuccess(desc: SessionDescription?) {
               if (desc == null) return
               peer.setLocalDescription(
-                object : SimpleSdpObserver() {
+                object : SimpleSdpObserver("Yerel teklifi kurma", onFailure = dropPeerOnFailure) {
                   override fun onSetSuccess() {
-                    engineExecutor.execute {
+                    runOnEngine {
+                      if (peers[clientId] !== peer) return@runOnEngine
                       val latestSdp = peer.localDescription?.description ?: desc.description
                       sendToClient(WsProtocolMessage.WebRtcOffer(sdp = latestSdp))
                       offerDispatched = true
@@ -529,11 +560,11 @@ class WebRtcBroadcastEngine(
   override fun onClientAnswer(clientId: String, sdp: String) {
     if (!isStarted) return
     runCatching {
-      engineExecutor.execute {
-        val peer = peers[clientId] ?: return@execute
+      runOnEngine {
+        val peer = peers[clientId] ?: return@runOnEngine
         val answer = SessionDescription(SessionDescription.Type.ANSWER, sdp)
         peer.setRemoteDescription(
-          object : SimpleSdpObserver() {
+          object : SimpleSdpObserver("Tahtanin yanitini kurma") {
             override fun onSetSuccess() {
               adaptiveObserver?.requestImmediateFrame()
             }
@@ -552,8 +583,8 @@ class WebRtcBroadcastEngine(
   ) {
     if (!isStarted) return
     runCatching {
-      engineExecutor.execute {
-        val peer = peers[clientId] ?: return@execute
+      runOnEngine {
+        val peer = peers[clientId] ?: return@runOnEngine
         runCatching {
           peer.addIceCandidate(IceCandidate(sdpMid ?: "0", sdpMLineIndex, candidate))
         }
@@ -562,16 +593,17 @@ class WebRtcBroadcastEngine(
   }
 
   override fun onClientDisconnected(clientId: String) {
-    lastOfferCreatedAtMs.remove(clientId)
-    videoSenders.remove(clientId)
-    peers.remove(clientId)?.let { peer ->
-      runCatching { peer.close() }
+    runOnEngine {
+      lastOfferCreatedAtMs.remove(clientId)
+      disposePeer(clientId)
     }
   }
 
   fun stopAndRelease() {
     isStarted = false
     runCatching { engineExecutor.shutdownNow() }
+    // Kuyruktaki son is bitsin; ardindan baglantilar bu is parcaciginda guvenle birakilir.
+    runCatching { engineExecutor.awaitTermination(500L, TimeUnit.MILLISECONDS) }
     adaptiveObserver?.release()
     adaptiveObserver = null
 
@@ -580,7 +612,7 @@ class WebRtcBroadcastEngine(
     val activePeers = peers.values.toList()
     peers.clear()
     for (peer in activePeers) {
-      runCatching { peer.close() }
+      runCatching { peer.dispose() }
     }
     runCatching { screenCapturer?.stopCapture() }
     runCatching { screenCapturer?.dispose() }
@@ -627,11 +659,20 @@ class WebRtcBroadcastEngine(
     return alignedW to alignedH
   }
 
-  private open class SimpleSdpObserver : SdpObserver {
+  private open class SimpleSdpObserver(
+    private val label: String,
+    private val onFailure: (() -> Unit)? = null,
+  ) : SdpObserver {
     override fun onCreateSuccess(desc: SessionDescription?) = Unit
     override fun onSetSuccess() = Unit
-    override fun onCreateFailure(error: String?) = Unit
-    override fun onSetFailure(error: String?) = Unit
+    override fun onCreateFailure(error: String?) {
+      Log.w(TAG, "$label basarisiz: $error")
+      onFailure?.invoke()
+    }
+    override fun onSetFailure(error: String?) {
+      Log.w(TAG, "$label basarisiz: $error")
+      onFailure?.invoke()
+    }
   }
 
   companion object {
