@@ -674,7 +674,7 @@ class SystemOverlayManager(
     val targetH = dp(DISMISS_TARGET_WINDOW_HEIGHT_DP)
     val targetTopY = (screenH - targetH - dp(DISMISS_TARGET_BOTTOM_MARGIN_DP)).coerceAtLeast(dp(48))
     val circleCenterX = screenW / 2f
-    val circleCenterY = targetTopY + dp(DISMISS_TARGET_CIRCLE_SIZE_DP) / 2f + dp(4)
+    val circleCenterY = targetTopY + dp(DISMISS_TARGET_CIRCLE_SIZE_DP) / 2f + dp(DISMISS_CIRCLE_TOP_INSET_DP)
     return circleCenterX to circleCenterY
   }
 
@@ -1208,8 +1208,8 @@ class SystemOverlayManager(
     private const val TAG = "SystemOverlayManager"
     private const val DISMISS_MAGNET_THRESHOLD_DP = 96
     private const val DISMISS_TARGET_CIRCLE_SIZE_DP = 58
-    private const val DISMISS_TARGET_WINDOW_WIDTH_DP = 96
-    private const val DISMISS_TARGET_WINDOW_HEIGHT_DP = 92
+    private const val DISMISS_TARGET_WINDOW_WIDTH_DP = 104
+    private const val DISMISS_TARGET_WINDOW_HEIGHT_DP = 104
     private const val DISMISS_TARGET_BOTTOM_MARGIN_DP = 36
 
     private fun defaultApplicationOverlayType(): Int {
@@ -1262,6 +1262,9 @@ class SystemOverlayManager(
  * Only attached while the floating button is actively being dragged; non-touchable & non-focusable.
  */
 @SuppressLint("SetTextI18n")
+/** Cop kutusu dairesinin pencerenin ust kenarindan uzakligi (buyume payi dahil). */
+private const val DISMISS_CIRCLE_TOP_INSET_DP = 12
+
 private class DismissTargetOverlayView(context: Context) : LinearLayout(context) {
 
   private val circleView: TextView
@@ -1271,7 +1274,10 @@ private class DismissTargetOverlayView(context: Context) : LinearLayout(context)
   init {
     orientation = VERTICAL
     gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP
-    setPadding(0, dp(4), 0, dp(4))
+    // Ustte bosluk: uzerine gelince daire %22 buyur; pencere sinirinda kesilmesin.
+    setPadding(0, dp(DISMISS_CIRCLE_TOP_INSET_DP), 0, dp(4))
+    clipChildren = false
+    clipToPadding = false
 
     circleView = TextView(context).apply {
       text = "✕"
@@ -1591,6 +1597,139 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
  * - Includes Koyu Mavi (#1D4ED8) along with the full studio ink palette and a quick thickness cycler.
  */
 @SuppressLint("ClickableViewAccessibility", "SetTextI18n")
+/**
+ * Tabletteki yuzen kalem paleti. Simgeler emoji yerine tek renk cizgi simgelerdir (tahtadaki arac cubuguyla ayni
+ * cizimler, 24 birimlik alanda SVG yol verisi); secili arac dolgu renkli kutuyla gosterilir.
+ */
+private object PaletteIcons {
+  const val PEN = "M4 20l1-4L16.5 4.5a2.1 2.1 0 0 1 3 3L8 19l-4 1z M14.5 6.5l3 3"
+  const val HIGHLIGHTER =
+    "M9 14l-3 3v3h5l2-2 M9 14l7.5-9.5a1.8 1.8 0 0 1 2.6-.2l.6.6a1.8 1.8 0 0 1-.2 2.6L13 18z"
+  const val ERASER = "M7 20h10 M5.5 16.5l9-10a2 2 0 0 1 2.8-.1l2.3 2.2a2 2 0 0 1 .1 2.8L12 20H9z M10 11l5 5"
+  const val HAND =
+    "M9 11V5a1.5 1.5 0 0 1 3 0v5 M12 10V8.5a1.5 1.5 0 0 1 3 0V11 M15 10.5a1.5 1.5 0 0 1 3 0V15a6 6 0 0 1-6 6h-1.2a5 5 0 0 1-4-2L4 15.2a1.6 1.6 0 0 1 2.5-2L9 15"
+  const val SOUND = "M4 10v4h4l5 4V6L8 10z M16.5 9a4 4 0 0 1 0 6 M19 6.5a7.5 7.5 0 0 1 0 11"
+  const val MUTE = "M4 10v4h4l5 4V6L8 10z M16 9.5l5 5 M21 9.5l-5 5"
+  const val LASER =
+    "M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0 M12 3v3 M12 18v3 M3 12h3 M18 12h3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M18.4 5.6l-2.1 2.1 M7.7 16.3l-2.1 2.1"
+  const val UNDO = "M8 6L4 10l4 4 M4 10h10a5.5 5.5 0 0 1 0 11h-3"
+  const val TRASH = "M4 7h16 M10 7V4h4v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5"
+  const val COLLAPSE = "M7 7l10 10 M17 7L7 17"
+  const val GRIP =
+    "M10 6a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 6a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M10 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M10 18a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 18a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0"
+
+  /** Dikey palette ustte yatay tutamac (3x2 nokta). */
+  const val GRIP_WIDE =
+    "M6 9.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M13.3 9.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M20.6 9.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M6 15.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M13.3 15.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M20.6 15.5a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0"
+
+  private val cache = HashMap<String, Path>()
+
+  fun path(data: String): Path =
+    cache.getOrPut(data) {
+      runCatching { androidx.core.graphics.PathParser.createPathFromPathData(data) }.getOrNull() ?: Path()
+    }
+}
+
+private object PaletteColors {
+  val SURFACE = Color.argb(246, 17, 24, 39)
+  val SURFACE_STROKE = Color.argb(46, 255, 255, 255)
+  val ICON = Color.rgb(203, 213, 225)
+  val ICON_MUTED = Color.rgb(100, 116, 139)
+  val PRESSED = Color.argb(36, 255, 255, 255)
+  val ACCENT = Color.rgb(37, 99, 235)
+  val ACCENT_SOFT = Color.argb(60, 59, 130, 246)
+  val EMERALD = Color.rgb(5, 150, 105)
+  val AMBER = Color.rgb(245, 158, 11)
+  val DANGER = Color.rgb(248, 113, 113)
+  val DIVIDER = Color.argb(38, 255, 255, 255)
+}
+
+/** Tek bir palet dugmesi: arka plan kutusu + 24 birimlik cizgi simgesi (ya da renk noktasi). */
+private class PaletteIconButton(context: Context) : View(context) {
+  var iconData: String = ""
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var iconColor: Int = PaletteColors.ICON
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var fillColor: Int = Color.TRANSPARENT
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var ringColor: Int = Color.TRANSPARENT
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var filledIcon: Boolean = false
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var circle: Boolean = false
+    set(value) { if (field != value) { field = value; invalidate() } }
+  /** 0 ise nokta cizilmez; aksi halde simge yerine bu yaricapta (24 birim) renkli nokta. */
+  var dotRadius: Float = 0f
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var dotColor: Int = Color.WHITE
+    set(value) { if (field != value) { field = value; invalidate() } }
+  var iconSizeDp: Float = 22f
+
+  private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+  private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    strokeCap = Paint.Cap.ROUND
+    strokeJoin = Paint.Join.ROUND
+  }
+  private val rect = android.graphics.RectF()
+
+  override fun drawableStateChanged() {
+    super.drawableStateChanged()
+    invalidate()
+  }
+
+  override fun onDraw(canvas: Canvas) {
+    super.onDraw(canvas)
+    val w = width.toFloat()
+    val h = height.toFloat()
+    val density = resources.displayMetrics.density
+    val radius = if (circle) minOf(w, h) / 2f else 10f * density
+    rect.set(0f, 0f, w, h)
+
+    if (fillColor != Color.TRANSPARENT) {
+      bgPaint.color = fillColor
+      canvas.drawRoundRect(rect, radius, radius, bgPaint)
+    }
+    if (isPressed) {
+      bgPaint.color = PaletteColors.PRESSED
+      canvas.drawRoundRect(rect, radius, radius, bgPaint)
+    }
+    if (ringColor != Color.TRANSPARENT) {
+      val sw = 2f * density
+      ringPaint.strokeWidth = sw
+      ringPaint.color = ringColor
+      rect.inset(sw / 2f, sw / 2f)
+      canvas.drawRoundRect(rect, radius - sw / 2f, radius - sw / 2f, ringPaint)
+      rect.set(0f, 0f, w, h)
+    }
+
+    val size = iconSizeDp * density
+    val scale = size / 24f
+    canvas.save()
+    canvas.translate((w - size) / 2f, (h - size) / 2f)
+    canvas.scale(scale, scale)
+    if (dotRadius > 0f) {
+      iconPaint.style = Paint.Style.FILL
+      iconPaint.color = dotColor
+      canvas.drawCircle(12f, 12f, dotRadius, iconPaint)
+      iconPaint.style = Paint.Style.STROKE
+      iconPaint.strokeWidth = 1.2f
+      iconPaint.color = Color.argb(150, 255, 255, 255)
+      canvas.drawCircle(12f, 12f, dotRadius, iconPaint)
+    } else if (iconData.isNotEmpty()) {
+      iconPaint.color = iconColor
+      if (filledIcon) {
+        iconPaint.style = Paint.Style.FILL
+      } else {
+        iconPaint.style = Paint.Style.STROKE
+        iconPaint.strokeWidth = 1.9f
+      }
+      canvas.drawPath(PaletteIcons.path(iconData), iconPaint)
+    }
+    canvas.restore()
+  }
+}
+
 private class FloatingPaletteView(
   context: Context,
   private val onDragStarted: () -> Unit = {},
@@ -1607,24 +1746,24 @@ private class FloatingPaletteView(
   private var isAudioEnabled = false
   private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
-  private val collapsedPill: TextView
+  private val collapsedPill: PaletteIconButton
   private val expandedDock: LinearLayout
 
-  private val dragHandle: TextView
-  private val modeButton: TextView
-  private val audioBtn: TextView
+  private val dragHandle: PaletteIconButton
+  private val modeButton: PaletteIconButton
+  private val audioBtn: PaletteIconButton
   private val divider1: View
-  private val penBtn: TextView
-  private val highlighterBtn: TextView
-  private val eraserBtn: TextView
-  private val ephemeralButton: TextView
-  private val thicknessButton: TextView
+  private val penBtn: PaletteIconButton
+  private val highlighterBtn: PaletteIconButton
+  private val eraserBtn: PaletteIconButton
+  private val ephemeralButton: PaletteIconButton
+  private val thicknessButton: PaletteIconButton
   private val divider2: View
   private val swatchContainer: LinearLayout
   private val divider3: View
-  private val undoBtn: TextView
-  private val clearBtn: TextView
-  private val closeBtn: TextView
+  private val undoBtn: PaletteIconButton
+  private val clearBtn: PaletteIconButton
+  private val closeBtn: PaletteIconButton
 
   private val swatchHitBoxes = mutableListOf<View>()
   private val swatchViews = mutableListOf<Pair<String, View>>()
@@ -1633,71 +1772,63 @@ private class FloatingPaletteView(
     orientation = VERTICAL
     gravity = Gravity.CENTER
 
-    collapsedPill = TextView(context).apply {
-      minWidth = dp(48)
-      minHeight = dp(48)
-      gravity = Gravity.CENTER
-      setPadding(0, 0, 0, 0)
-      textSize = 19f
-      setTextColor(Color.WHITE)
+    collapsedPill = PaletteIconButton(context).apply {
+      circle = true
+      iconSizeDp = 24f
+      contentDescription = "Kalem araçlarını aç"
       attachDragAndClick(this) {
         isExpanded = true
         refreshVisibilityAndStyles()
         onExpandedChanged()
       }
     }
-    addView(collapsedPill, LayoutParams(dp(48), dp(48)))
+    addView(collapsedPill, LayoutParams(dp(52), dp(52)))
 
     expandedDock = LinearLayout(context).apply {
       orientation = VERTICAL
       gravity = Gravity.CENTER
-      setPadding(dp(7), dp(9), dp(7), dp(9))
       background = roundedBg(
-        fill = Color.argb(244, 15, 23, 42),
-        stroke = Color.argb(215, 56, 189, 248),
-        radiusDp = 22,
+        fill = PaletteColors.SURFACE,
+        stroke = PaletteColors.SURFACE_STROKE,
+        radiusDp = 16,
         strokeWidthDp = 1,
       )
       visibility = View.GONE
       attachDragAndClick(this) {}
     }
 
-    dragHandle = TextView(context).apply {
-      text = "⠿"
-      textSize = 16f
-      setTextColor(Color.rgb(148, 163, 184))
-      minWidth = dp(36)
-      minHeight = dp(30)
-      gravity = Gravity.CENTER
-      attachDragAndClick(this) {}
+    dragHandle = createDockIconButton(PaletteIcons.GRIP, "Paleti taşı") {}.apply {
+      filledIcon = true
+      iconColor = PaletteColors.ICON_MUTED
+      iconSizeDp = 18f
     }
 
-    modeButton = createDockIconButton("") {
+    modeButton = createDockIconButton(PaletteIcons.PEN, "Çizim modu / dokunma modu") {
       BroadcastSessionHub.setOverlayInteractiveDraw(!currentSettings.isOverlayInteractiveDraw)
     }
 
-    audioBtn = createDockIconButton("🔇") {
+    audioBtn = createDockIconButton(PaletteIcons.MUTE, "Tablet sesini tahtaya aktar") {
       BroadcastSessionHub.handleRemoteAudioStreamRequest(!isAudioEnabled)
     }
 
     divider1 = createDividerView()
 
-    penBtn = createDockIconButton("✒") {
+    penBtn = createDockIconButton(PaletteIcons.PEN, "Kalem") {
       BroadcastSessionHub.selectTool(DrawingTool.PEN)
       BroadcastSessionHub.setOverlayInteractiveDraw(true)
     }
-    highlighterBtn = createDockIconButton("🖍") {
+    highlighterBtn = createDockIconButton(PaletteIcons.HIGHLIGHTER, "Fosforlu kalem") {
       BroadcastSessionHub.selectTool(DrawingTool.HIGHLIGHTER)
       BroadcastSessionHub.setOverlayInteractiveDraw(true)
     }
-    eraserBtn = createDockIconButton("⌫") {
+    eraserBtn = createDockIconButton(PaletteIcons.ERASER, "Silgi") {
       BroadcastSessionHub.selectTool(DrawingTool.ERASER)
       BroadcastSessionHub.setOverlayInteractiveDraw(true)
     }
-    ephemeralButton = createDockIconButton("📌") {
+    ephemeralButton = createDockIconButton(PaletteIcons.LASER, "Lazer: çizgiler birkaç saniyede solar") {
       BroadcastSessionHub.setEphemeralMode(!currentSettings.isEphemeralMode)
     }
-    thicknessButton = createDockIconButton("●") {
+    thicknessButton = createDockIconButton("", "Kalınlık") {
       val nextScale = when {
         currentSettings.strokeScale < 4.5f -> 6.5f
         currentSettings.strokeScale < 9.0f -> 12.0f
@@ -1713,17 +1844,17 @@ private class FloatingPaletteView(
     }
     for (swatch in StudioInkPalette) {
       val hitBox = LinearLayout(context).apply {
-        minimumWidth = dp(28)
-        minimumHeight = dp(28)
+        minimumWidth = dp(32)
+        minimumHeight = dp(32)
         gravity = Gravity.CENTER
-        setPadding(dp(3), dp(3), dp(3), dp(3))
+        contentDescription = swatch.name
         attachDragAndClick(this) {
           BroadcastSessionHub.selectColorHex(swatch.hex)
           BroadcastSessionHub.setOverlayInteractiveDraw(true)
         }
       }
       val circle = View(context)
-      val size = dp(20)
+      val size = dp(22)
       hitBox.addView(circle, LayoutParams(size, size))
       swatchViews.add(swatch.hex to circle)
       swatchHitBoxes.add(hitBox)
@@ -1731,13 +1862,13 @@ private class FloatingPaletteView(
 
     divider3 = createDividerView()
 
-    undoBtn = createDockIconButton("↶") {
+    undoBtn = createDockIconButton(PaletteIcons.UNDO, "Geri al") {
       BroadcastSessionHub.syncEngine.undoLastStroke(onlyAuthor = StrokeAuthor.TABLET)
     }
-    clearBtn = createDockIconButton("🗑") {
+    clearBtn = createDockIconButton(PaletteIcons.TRASH, "Tüm çizimleri sil") {
       BroadcastSessionHub.syncEngine.clearAll()
     }
-    closeBtn = createDockIconButton("✕") {
+    closeBtn = createDockIconButton(PaletteIcons.COLLAPSE, "Paleti küçült") {
       isExpanded = false
       refreshVisibilityAndStyles()
       onExpandedChanged()
@@ -1772,21 +1903,15 @@ private class FloatingPaletteView(
 
   private fun applyDockOrientationLayout() {
     expandedDock.orientation = if (isDockVertical) VERTICAL else HORIZONTAL
-    expandedDock.setPadding(
-      if (isDockVertical) dp(6) else dp(9),
-      if (isDockVertical) dp(8) else dp(6),
-      if (isDockVertical) dp(6) else dp(9),
-      if (isDockVertical) dp(8) else dp(6),
-    )
+    expandedDock.setPadding(dp(6), dp(6), dp(6), dp(6))
 
-    // Detach all swatch hitboxes from any previous row/column containers safely
     for (hitBox in swatchHitBoxes) {
       (hitBox.parent as? ViewGroup)?.removeView(hitBox)
     }
     swatchContainer.removeAllViews()
 
     if (isDockVertical) {
-      // Arrange swatches in a compact 2-column vertical stack using plain LinearLayouts (never GridLayout)
+      // Dikey: renkler iki sutunda (GridLayout kullanilmaz)
       swatchContainer.orientation = VERTICAL
       var currentRow: LinearLayout? = null
       swatchHitBoxes.forEachIndexed { index, hitBox ->
@@ -1800,13 +1925,12 @@ private class FloatingPaletteView(
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT),
           )
         }
-        currentRow?.addView(hitBox, LayoutParams(dp(28), dp(28)))
+        currentRow?.addView(hitBox, LayoutParams(dp(32), dp(32)))
       }
     } else {
-      // Arrange swatches in a single horizontal strip using plain LinearLayout
       swatchContainer.orientation = HORIZONTAL
       for (hitBox in swatchHitBoxes) {
-        swatchContainer.addView(hitBox, LayoutParams(dp(28), dp(28)))
+        swatchContainer.addView(hitBox, LayoutParams(dp(32), dp(32)))
       }
     }
 
@@ -1815,16 +1939,17 @@ private class FloatingPaletteView(
     for (div in listOf(divider1, divider2, divider3)) {
       div.layoutParams = LayoutParams(divW, divH).apply {
         if (isDockVertical) {
-          topMargin = dp(3)
-          bottomMargin = dp(3)
+          topMargin = dp(5)
+          bottomMargin = dp(5)
         } else {
-          marginStart = dp(3)
-          marginEnd = dp(3)
+          marginStart = dp(5)
+          marginEnd = dp(5)
         }
       }
     }
 
     val buttons = listOf(
+      dragHandle,
       modeButton,
       audioBtn,
       penBtn,
@@ -1837,16 +1962,21 @@ private class FloatingPaletteView(
       closeBtn,
     )
     for (btn in buttons) {
-      btn.layoutParams = LayoutParams(dp(36), dp(36)).apply {
+      val isHandle = btn === dragHandle
+      btn.layoutParams = LayoutParams(
+        if (isHandle && !isDockVertical) dp(26) else dp(42),
+        if (isHandle && isDockVertical) dp(26) else dp(42),
+      ).apply {
         if (isDockVertical) {
-          topMargin = dp(2)
-          bottomMargin = dp(2)
+          topMargin = dp(1)
+          bottomMargin = dp(1)
         } else {
-          marginStart = dp(2)
-          marginEnd = dp(2)
+          marginStart = dp(1)
+          marginEnd = dp(1)
         }
       }
     }
+    dragHandle.iconData = if (isDockVertical) PaletteIcons.GRIP_WIDE else PaletteIcons.GRIP
   }
 
   fun bindSettings(settings: SharedBrushSettings) {
@@ -1864,113 +1994,76 @@ private class FloatingPaletteView(
     expandedDock.visibility = if (isExpanded) View.VISIBLE else View.GONE
 
     val isDraw = currentSettings.isOverlayInteractiveDraw
-    val accentCyan = Color.rgb(0, 229, 255)
-    val accentEmerald = Color.rgb(16, 185, 129)
-    val accentAmber = Color.rgb(250, 204, 21)
-    val accentCoral = Color.rgb(255, 59, 92)
+    val inkColor = runCatching { Color.parseColor(currentSettings.selectedColorHex) }.getOrDefault(Color.WHITE)
 
-    collapsedPill.text = if (isDraw) "✏️" else "👆"
-    collapsedPill.background = roundedBg(
-      fill = Color.argb(242, 15, 23, 42),
-      stroke = if (isDraw) accentCyan else accentEmerald,
-      radiusDp = 24,
-      strokeWidthDp = 2,
+    // Kucuk dugme: cizim modunda kalem simgesi ve secili renkte halka; dokunma modunda el simgesi.
+    collapsedPill.iconData = if (isDraw) PaletteIcons.PEN else PaletteIcons.HAND
+    collapsedPill.iconColor = Color.WHITE
+    collapsedPill.fillColor = PaletteColors.SURFACE
+    collapsedPill.ringColor = if (isDraw) inkColor else Color.argb(120, 148, 163, 184)
+
+    styleButton(modeButton, if (isDraw) PaletteIcons.PEN else PaletteIcons.HAND, isDraw, PaletteColors.ACCENT)
+    modeButton.contentDescription = if (isDraw) "Çizim modu açık (dokunma moduna geç)" else "Dokunma modu (çizime geç)"
+    styleButton(audioBtn, if (isAudioEnabled) PaletteIcons.SOUND else PaletteIcons.MUTE, isAudioEnabled, PaletteColors.EMERALD)
+
+    styleButton(penBtn, PaletteIcons.PEN, isDraw && currentSettings.selectedTool == DrawingTool.PEN, PaletteColors.ACCENT)
+    styleButton(
+      highlighterBtn,
+      PaletteIcons.HIGHLIGHTER,
+      isDraw && currentSettings.selectedTool == DrawingTool.HIGHLIGHTER,
+      PaletteColors.ACCENT,
     )
+    styleButton(eraserBtn, PaletteIcons.ERASER, isDraw && currentSettings.selectedTool == DrawingTool.ERASER, PaletteColors.ACCENT)
+    styleButton(ephemeralButton, PaletteIcons.LASER, currentSettings.isEphemeralMode, PaletteColors.AMBER)
 
-    styleDockIcon(
-      view = modeButton,
-      text = if (isDraw) "✏️" else "👆",
-      active = true,
-      activeColor = if (isDraw) accentCyan else accentEmerald,
-    )
-
-    styleDockIcon(
-      view = audioBtn,
-      text = if (isAudioEnabled) "🔊" else "🔇",
-      active = isAudioEnabled,
-      activeColor = accentEmerald,
-    )
-
-    styleDockIcon(penBtn, "✒", isDraw && currentSettings.selectedTool == DrawingTool.PEN, accentCyan)
-    styleDockIcon(highlighterBtn, "🖍", isDraw && currentSettings.selectedTool == DrawingTool.HIGHLIGHTER, accentCyan)
-    styleDockIcon(eraserBtn, "⌫", isDraw && currentSettings.selectedTool == DrawingTool.ERASER, accentCoral)
-
-    styleDockIcon(
-      view = ephemeralButton,
-      text = if (currentSettings.isEphemeralMode) "⏱" else "📌",
-      active = currentSettings.isEphemeralMode,
-      activeColor = accentAmber,
-    )
-
-    val thicknessLabel = when {
-      currentSettings.strokeScale < 4.5f -> "∙"
-      currentSettings.strokeScale < 9.0f -> "●"
-      else -> "⬤"
+    // Kalinlik: secili renkte, kalinliga gore buyuyen nokta
+    thicknessButton.dotColor = inkColor
+    thicknessButton.dotRadius = when {
+      currentSettings.strokeScale < 4.5f -> 2.6f
+      currentSettings.strokeScale < 9.0f -> 4.6f
+      else -> 7f
     }
-    styleDockIcon(
-      view = thicknessButton,
-      text = thicknessLabel,
-      active = false,
-      activeColor = accentCyan,
-    )
+
+    clearBtn.iconColor = PaletteColors.DANGER
 
     for ((hex, circle) in swatchViews) {
       val selected = currentSettings.selectedColorHex.equals(hex, ignoreCase = true)
-      val fillColor = runCatching { Color.parseColor(hex) }.getOrDefault(Color.WHITE)
+      val fill = runCatching { Color.parseColor(hex) }.getOrDefault(Color.WHITE)
       circle.background = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(fillColor)
-        setStroke(
-          if (selected) dp(2) else dp(1),
-          if (selected) accentCyan else Color.argb(125, 255, 255, 255),
-        )
+        setColor(fill)
+        if (selected) {
+          setStroke(dp(3), Color.WHITE)
+        } else {
+          setStroke(dp(1), Color.argb(70, 255, 255, 255))
+        }
       }
-      circle.scaleX = if (selected) 1.16f else 1.0f
-      circle.scaleY = if (selected) 1.16f else 1.0f
+      circle.scaleX = if (selected) 1.12f else 1.0f
+      circle.scaleY = if (selected) 1.12f else 1.0f
     }
   }
 
   private fun createDividerView(): View =
     View(context).apply {
-      setBackgroundColor(Color.argb(110, 71, 85, 105))
+      setBackgroundColor(PaletteColors.DIVIDER)
     }
 
-  private fun createDockIconButton(label: String, onClick: () -> Unit): TextView {
-    return TextView(context).apply {
-      text = label
-      textSize = 14f
-      minHeight = dp(36)
-      minWidth = dp(36)
-      gravity = Gravity.CENTER
-      setPadding(0, 0, 0, 0)
-      setTextColor(Color.WHITE)
-      background = roundedBg(
-        fill = Color.argb(190, 30, 41, 59),
-        stroke = Color.argb(150, 51, 65, 85),
-        radiusDp = 12,
-      )
+  private fun createDockIconButton(icon: String, description: String, onClick: () -> Unit): PaletteIconButton {
+    return PaletteIconButton(context).apply {
+      iconData = icon
+      contentDescription = description
       attachDragAndClick(this, onClick)
     }
   }
 
-  private fun styleDockIcon(view: TextView, text: String, active: Boolean, activeColor: Int) {
-    view.text = text
+  private fun styleButton(view: PaletteIconButton, icon: String, active: Boolean, activeColor: Int) {
+    view.iconData = icon
     if (active) {
-      view.setTextColor(activeColor)
-      view.background = roundedBg(
-        fill = Color.argb(65, Color.red(activeColor), Color.green(activeColor), Color.blue(activeColor)),
-        stroke = activeColor,
-        radiusDp = 12,
-        strokeWidthDp = 2,
-      )
+      view.fillColor = activeColor
+      view.iconColor = Color.WHITE
     } else {
-      view.setTextColor(Color.rgb(241, 245, 249))
-      view.background = roundedBg(
-        fill = Color.argb(190, 30, 41, 59),
-        stroke = Color.argb(150, 51, 65, 85),
-        radiusDp = 12,
-        strokeWidthDp = 1,
-      )
+      view.fillColor = Color.TRANSPARENT
+      view.iconColor = PaletteColors.ICON
     }
   }
 
@@ -1989,6 +2082,7 @@ private class FloatingPaletteView(
           lastRawX = ev.rawX
           lastRawY = ev.rawY
           dragging = false
+          target.isPressed = true
           true
         }
         MotionEvent.ACTION_MOVE -> {
@@ -1996,6 +2090,7 @@ private class FloatingPaletteView(
           val totalDy = abs(ev.rawY - downRawY)
           if (!dragging && (totalDx > touchSlop || totalDy > touchSlop)) {
             dragging = true
+            target.isPressed = false
             onDragStarted()
           }
           if (dragging) {
@@ -2010,6 +2105,7 @@ private class FloatingPaletteView(
           true
         }
         MotionEvent.ACTION_UP -> {
+          target.isPressed = false
           if (dragging) {
             dragging = false
             onDragFinished(ev.rawX, ev.rawY)
@@ -2019,6 +2115,7 @@ private class FloatingPaletteView(
           true
         }
         MotionEvent.ACTION_CANCEL -> {
+          target.isPressed = false
           if (dragging) {
             dragging = false
             onDragFinished(lastRawX, lastRawY)

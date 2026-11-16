@@ -131,7 +131,7 @@
           if (typeof saved.widths.HIGHLIGHTER === 'number') state.widths.HIGHLIGHTER = clamp(saved.widths.HIGHLIGHTER, 2, 18);
         }
         if (Array.isArray(saved.recent)) state.recent = saved.recent.filter(function (c) { return typeof c === 'string'; }).slice(0, 3);
-        if (['PEN', 'HIGHLIGHTER', 'ERASER', 'SHAPE', 'LASER'].indexOf(state.tool) < 0) state.tool = 'PEN';
+        if (['PEN', 'HIGHLIGHTER', 'ERASER', 'LASER'].indexOf(state.tool) < 0) state.tool = 'PEN';
         if (SHAPES.indexOf(state.shape) < 0) state.shape = 'LINE';
       } catch (_) {}
     }

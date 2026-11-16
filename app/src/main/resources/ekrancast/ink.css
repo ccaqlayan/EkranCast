@@ -11,25 +11,29 @@
     #boardBg.board-white.board-lines { background-image: linear-gradient(rgba(15,23,42,0.13) 1px, transparent 1px); background-size: 100% 40px; }
     #boardBg.board-black.board-lines { background-image: linear-gradient(rgba(255,255,255,0.14) 1px, transparent 1px); background-size: 100% 40px; }
 
-    .toolbar { gap: 6px; padding: 7px 9px; border-radius: 16px; backdrop-filter: none; touch-action: none; }
-    .toolbar .divider { height: 40px; }
+    .toolbar { gap: 3px; padding: 5px 7px; border-radius: 14px; backdrop-filter: none; touch-action: none; }
+    .toolbar .divider { height: 32px; margin: 0 3px; }
     .toolbar.vertical .divider { height: 1px; }
     button.tool-btn.tb {
-      width: 70px; min-width: 70px; height: 58px; padding: 4px 2px;
-      flex-direction: column; justify-content: center; gap: 3px;
-      border-radius: 11px; font-size: 10.5px; line-height: 1.1;
+      width: 54px; min-width: 54px; height: 46px; padding: 3px 1px;
+      flex-direction: column; justify-content: center; gap: 2px;
+      border-radius: 10px; font-size: 9.5px; line-height: 1.05;
+      background: transparent;
     }
-    button.tool-btn.tb svg { flex-shrink: 0; }
-    button.tool-btn.tb .tl { max-width: 68px; overflow: hidden; text-overflow: ellipsis; }
-    .toolbar.vertical button.tool-btn.tb { padding: 4px 2px; font-size: 10.5px; }
+    button.tool-btn.tb:hover { background: rgba(42, 57, 82, 0.7); }
+    button.tool-btn.tb svg { flex-shrink: 0; width: 21px; height: 21px; }
+    button.tool-btn.tb .tl { max-width: 52px; overflow: hidden; text-overflow: ellipsis; }
+    .toolbar.vertical button.tool-btn.tb { padding: 3px 1px; font-size: 9.5px; }
     button.tool-btn.disabled { opacity: 0.38; }
     button.tool-btn.armed { background: rgba(225, 29, 72, 0.9); color: #fff; border-color: #FDA4AF; }
-    .color-dot { width: 24px; height: 24px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.45); }
-    .toolbar .swatches { gap: 7px; }
-    .toolbar .swatch, .ink-pop .swatch { width: 34px; height: 34px; border-radius: 50%; cursor: pointer; border: 2px solid rgba(255,255,255,0.55); box-shadow: 0 0 0 1px rgba(0,0,0,0.5); flex-shrink: 0; }
+    .color-dot { width: 21px; height: 21px; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,0.45); }
+    .toolbar .swatches { gap: 6px; padding: 0 2px; }
+    .toolbar .swatch { width: 28px; height: 28px; }
+    .toolbar .swatch, .ink-pop .swatch { border-radius: 50%; cursor: pointer; border: 2px solid rgba(255,255,255,0.55); box-shadow: 0 0 0 1px rgba(0,0,0,0.5); flex-shrink: 0; }
+    .ink-pop .swatch { width: 34px; height: 34px; border-radius: 50%; cursor: pointer; border: 2px solid rgba(255,255,255,0.55); box-shadow: 0 0 0 1px rgba(0,0,0,0.5); flex-shrink: 0; }
     .ink-pop .swatch.big { width: 46px; height: 46px; }
     .toolbar .swatch.active, .ink-pop .swatch.active { border-color: #fff; box-shadow: 0 0 0 3px var(--primary); }
-    .toolbar.vertical .swatches { grid-template-columns: repeat(2, 1fr); gap: 6px; }
+    .toolbar.vertical .swatches { grid-template-columns: repeat(2, 1fr); gap: 5px; padding: 2px 0; }
 
     .ink-pop {
       position: fixed; left: 8px; top: 8px; z-index: 40; display: none; flex-direction: column; gap: 10px;

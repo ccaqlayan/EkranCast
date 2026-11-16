@@ -611,6 +611,18 @@ object WebViewerHtml {
       const activeTouchPointers = new Map();
       let lastWheelDispatchAt = 0;
 
+      // Ayni noktaya 400 ms icinde gelen ikinci "tiklama" (tahtanin cift bildirimi) dugmelere ulasmaz.
+      let lastClickAt = -1e9, lastClickX = -999, lastClickY = -999;
+      document.addEventListener('click', (e) => {
+        const now = performance.now();
+        if (now - lastClickAt < 400 && Math.hypot(e.clientX - lastClickX, e.clientY - lastClickY) < 24) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          return;
+        }
+        lastClickAt = now; lastClickX = e.clientX; lastClickY = e.clientY;
+      }, true);
+
       // Kalem motoru: cizim, silgi, sekiller, geri al/yinele, tahta sayfalari (resources/ekrancast/ink.js).
       const ink = window.EkranInk.create({
         canvas: canvas,
@@ -694,6 +706,7 @@ object WebViewerHtml {
         const rect = mainToolbar.getBoundingClientRect();
         mainToolbar.classList.add('hidden-dock');
         toolbarRestoreBtn.classList.add('visible');
+        toolbarHiddenAt = performance.now();
         const pillW = toolbarRestoreBtn.offsetWidth || 150;
         const pillH = toolbarRestoreBtn.offsetHeight || 36;
         const minTop = mainHeader.classList.contains('hidden-topbar') ? 6 : 54;
@@ -706,6 +719,7 @@ object WebViewerHtml {
         fitStageContainer();
       });
 
+      let toolbarHiddenAt = 0;
       (function initRestoreButtonDragAndClick() {
         let downX = 0, downY = 0, startLeft = 0, startTop = 0;
         let moved = false, active = false;
@@ -743,7 +757,7 @@ object WebViewerHtml {
         toolbarRestoreBtn.addEventListener('pointerup', (e) => {
           if (!active) return;
           active = false;
-          if (!moved) {
+          if (!moved && performance.now() - toolbarHiddenAt >= 700) {
             const pillRect = toolbarRestoreBtn.getBoundingClientRect();
             toolbarRestoreBtn.classList.remove('visible');
             mainToolbar.classList.remove('hidden-dock');
@@ -756,8 +770,15 @@ object WebViewerHtml {
         });
       })();
 
+      // Akilli tahtalar bazen tek dokunusu iki kez bildirir. Gizle dugmesi ile "geri getir" dugmesi ayni
+      // yerde ciktigi icin ikinci dokunus az once gizlenen bari geri aciyordu: kisa sure ikinci islem yok sayilir.
+      const TOGGLE_GUARD_MS = 700;
+      let topbarToggledAt = -1e9;
+
       // Show / Hide Topbar + Draggable Restore Pill
       function setTopbarHidden(hidden) {
+        if (performance.now() - topbarToggledAt < TOGGLE_GUARD_MS) return;
+        topbarToggledAt = performance.now();
         if (hidden) {
           mainHeader.classList.add('hidden-topbar');
           topbarRestoreBtn.classList.add('visible');
