@@ -14,7 +14,9 @@ import android.view.WindowManager
 import com.example.data.BroadcastSessionHub
 import com.example.model.StreamQualityConfig
 import com.example.model.WsProtocolMessage
+import com.example.server.LanSignalingServer
 import com.example.server.WebRtcSignalingBridge
+import java.nio.ByteBuffer
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -117,6 +119,9 @@ class WebRtcBroadcastEngine(
   private val videoSenders = ConcurrentHashMap<String, RtpSender>()
   private val lastOfferCreatedAtMs = ConcurrentHashMap<String, Long>()
 
+  /** Koprüden (site) gelen izleyiciler icin yerel agdan giden veri kanallari. */
+  private val dataChannels = ConcurrentHashMap<String, DataChannel>()
+
   private val engineExecutor = Executors.newSingleThreadExecutor { r ->
     Thread(r, "EkranCast-WebRtcEngine").apply { isDaemon = true }
   }
@@ -138,7 +143,60 @@ class WebRtcBroadcastEngine(
     if (expected != null && current !== expected) return
     peers.remove(clientId)
     videoSenders.remove(clientId)
+    closeDirectChannel(clientId)
     runCatching { current.dispose() }
+  }
+
+  /**
+   * Site uzerinden (koprü) bagli tahta icin goruntuyle ayni dogrudan yoldan giden bir veri kanali acar.
+   * Kanal acilinca kalem, dokunma, ses ve ping site sunucusu yerine yerel agdan gider (~10 ms).
+   */
+  private fun openDirectChannel(clientId: String, peer: PeerConnection) {
+    val init = DataChannel.Init().apply { ordered = true }
+    val channel = runCatching { peer.createDataChannel("ekrancast", init) }.getOrNull() ?: return
+    dataChannels[clientId] = channel
+    channel.registerObserver(
+      object : DataChannel.Observer {
+        override fun onBufferedAmountChange(previousAmount: Long) = Unit
+
+        override fun onStateChange() {
+          val state = runCatching { channel.state() }.getOrNull()
+          if (dataChannels[clientId] !== channel) return
+          when (state) {
+            DataChannel.State.OPEN -> BroadcastSessionHub.lanServer.setDirectTransport(clientId) { text ->
+              sendOverChannel(channel, text)
+            }
+            DataChannel.State.CLOSING, DataChannel.State.CLOSED ->
+              BroadcastSessionHub.lanServer.setDirectTransport(clientId, null)
+            else -> Unit
+          }
+        }
+
+        override fun onMessage(buffer: DataChannel.Buffer) {
+          if (buffer.binary) return
+          val bytes = ByteArray(buffer.data.remaining())
+          buffer.data.get(bytes)
+          BroadcastSessionHub.lanServer.handleDirectFrame(clientId, String(bytes, Charsets.UTF_8))
+        }
+      }
+    )
+  }
+
+  private fun sendOverChannel(channel: DataChannel, text: String): Boolean {
+    return runCatching {
+      if (channel.state() != DataChannel.State.OPEN) return false
+      // Kanalda cok veri birikmisse (yavas ag) koprüye dus; tahtanin tamponu sismesin.
+      if (channel.bufferedAmount() > MAX_CHANNEL_BUFFERED_BYTES) return false
+      channel.send(DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray(Charsets.UTF_8)), false))
+    }.getOrDefault(false)
+  }
+
+  private fun closeDirectChannel(clientId: String) {
+    val channel = dataChannels.remove(clientId) ?: return
+    BroadcastSessionHub.lanServer.setDirectTransport(clientId, null)
+    runCatching { channel.unregisterObserver() }
+    runCatching { channel.close() }
+    runCatching { channel.dispose() }
   }
 
   private var eglBase: EglBase? = null
@@ -508,6 +566,9 @@ class WebRtcBroadcastEngine(
 
         val sender = peer.addTrack(track, listOf("ekrancast_stream"))
         videoSenders[clientId] = sender
+        if (clientId.startsWith(LanSignalingServer.REMOTE_CLIENT_PREFIX)) {
+          openDirectChannel(clientId, peer)
+        }
         applyEncodingParametersToSender(
           sender = sender,
           config = BroadcastSessionHub.streamQuality.value.sanitized(),
@@ -609,6 +670,9 @@ class WebRtcBroadcastEngine(
 
     lastOfferCreatedAtMs.clear()
     videoSenders.clear()
+    for (clientId in dataChannels.keys.toList()) {
+      closeDirectChannel(clientId)
+    }
     val activePeers = peers.values.toList()
     peers.clear()
     for (peer in activePeers) {
@@ -678,6 +742,7 @@ class WebRtcBroadcastEngine(
   companion object {
     private const val TAG = "WebRtcBroadcastEngine"
     private const val VIRTUAL_DISPLAY_DPI = 400
+    private const val MAX_CHANNEL_BUFFERED_BYTES = 1_000_000L
 
     @Suppress("DEPRECATION")
     internal fun queryRotatedPhysicalDisplaySize(context: Context): Pair<Int, Int> {

@@ -431,4 +431,62 @@ class ExampleRobolectricTest {
       client.dispatcher.executorService.shutdown()
     }
   }
+
+  @Test
+  fun lanServer_directDataChannelCarriesMessagesInOrderAndFallsBackToBridge() {
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
+    val viaBridge = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val viaDirect = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val id = LanSignalingServer.REMOTE_CLIENT_PREFIX + "kanal-testi"
+    val session = object : com.example.server.ViewerSession {
+      override val clientId: String = id
+      override suspend fun sendText(raw: String) {
+        viaBridge.add(raw)
+      }
+    }
+    fun type(raw: String) = org.json.JSONObject(raw).optString("type")
+    fun waitUntil(cond: () -> Boolean) {
+      val end = System.currentTimeMillis() + 5000
+      while (!cond() && System.currentTimeMillis() < end) Thread.sleep(20)
+      assertTrue(cond())
+    }
+    val directWorks = java.util.concurrent.atomic.AtomicBoolean(true)
+    try {
+      server.registerViewer(session)
+      waitUntil { viaBridge.any { type(it) == "ink_mirror" } }
+
+      // Kanal acildi: once koprüden gecis isareti, sonra iletiler sirayla kanaldan.
+      server.setDirectTransport(id) { text -> if (directWorks.get()) viaDirect.add(text) else false }
+      repeat(20) { i -> server.sendToSession(id, WsProtocolMessage.Pong(timestampMs = i.toLong())) }
+      waitUntil { viaDirect.size == 20 }
+      assertEquals("dc_switch", type(viaBridge.last()))
+      assertEquals((0L until 20L).toList(), viaDirect.map { org.json.JSONObject(it).getLong("ts") })
+
+      // WebRTC kurulum iletileri hep koprüden.
+      server.sendToSession(id, WsProtocolMessage.WebRtcOffer(sdp = "v=0"))
+      waitUntil { viaBridge.any { type(it) == "webrtc_offer" } }
+      assertEquals(20, viaDirect.size)
+
+      // Kanal gonderemezse ileti kaybolmaz, koprüden gider.
+      directWorks.set(false)
+      server.sendToSession(id, WsProtocolMessage.Pong(timestampMs = 100))
+      waitUntil { viaBridge.any { it.contains("\"ts\":100") } }
+
+      // Kanaldan gelen ileti, tahtanin gecis isareti koprüden gelene kadar bekletilir.
+      server.setDirectTransport(id, null)
+      val before = viaBridge.count { type(it) == "pong" }
+      server.handleDirectFrame(id, """{"type":"ping","ts":555}""")
+      Thread.sleep(300)
+      assertEquals(before, viaBridge.count { type(it) == "pong" })
+      server.handleRawClientFrame(id, """{"type":"dc_switch"}""")
+      waitUntil { viaBridge.any { it.contains("\"ts\":555") } }
+
+      // Isaret hic gelmezse 1 sn sonra yine islenir.
+      server.setDirectTransport(id, null)
+      server.handleDirectFrame(id, """{"type":"ping","ts":777}""")
+      waitUntil { viaBridge.any { it.contains("\"ts\":777") } }
+    } finally {
+      server.release()
+    }
+  }
 }

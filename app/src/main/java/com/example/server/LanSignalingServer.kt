@@ -36,6 +36,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -67,16 +68,53 @@ private class ViewerOutbox(
   scope: CoroutineScope,
   private val onOverflow: (ViewerOutbox) -> Unit,
 ) {
-  private class Outgoing(val raw: String, val isAudio: Boolean)
+  private class Outgoing(val raw: String, val isAudio: Boolean, val activateDirect: Boolean = false)
 
   private val channel = Channel<Outgoing>(OUTBOX_CAPACITY)
   private val queuedAudio = AtomicInteger(0)
 
+  /** WebRTC veri kanali (yerel ag) acikken iletileri koprü yerine oradan gonderen islev. */
+  @Volatile
+  private var direct: ((String) -> Boolean)? = null
+
+  /** Gecis isareti koprüden gittikten sonra true olur; o ana kadar iletiler koprüden gider (sira bozulmasin). */
+  @Volatile
+  private var directActive = false
+
   private val job: Job = scope.launch {
     for (item in channel) {
       if (item.isAudio) queuedAudio.decrementAndGet()
+      if (item.activateDirect) {
+        if (direct != null) {
+          runCatching { session.sendText(item.raw) }
+          directActive = direct != null
+        }
+        continue
+      }
+      if (directActive && trySendDirect(item.raw)) continue
       runCatching { session.sendText(item.raw) }
     }
+  }
+
+  private fun trySendDirect(raw: String): Boolean {
+    val sender = direct ?: return false
+    // Buyuk iletiler ve WebRTC kurulum iletileri hep koprüden gider (yeni baglanti kurulurken kanal kapanabilir).
+    if (raw.length > MAX_DIRECT_CHARS || raw.startsWith(WEBRTC_TYPE_PREFIX)) return false
+    return runCatching { sender(raw) }.getOrDefault(false)
+  }
+
+  /** Veri kanali acildi: once koprüden gecis isareti gider, sonraki iletiler kanaldan. */
+  fun enableDirect(sender: (String) -> Boolean) {
+    directActive = false
+    direct = sender
+    if (!channel.trySend(Outgoing(DIRECT_SWITCH_MARKER, isAudio = false, activateDirect = true)).isSuccess) {
+      direct = null
+    }
+  }
+
+  fun disableDirect() {
+    directActive = false
+    direct = null
   }
 
   fun offer(raw: String) {
@@ -106,7 +144,17 @@ private class ViewerOutbox(
   companion object {
     const val OUTBOX_CAPACITY = 2048
     const val MAX_QUEUED_AUDIO_FRAMES = 3
+    const val MAX_DIRECT_CHARS = 60_000
+    const val DIRECT_SWITCH_MARKER = """{"type":"dc_switch"}"""
+    const val WEBRTC_TYPE_PREFIX = """{"type":"webrtc_"""
   }
+}
+
+/** Tahtanin veri kanalindan gelen iletiler, gecis isareti koprüden gelene kadar bekletilir (sira bozulmasin). */
+private class InboundDirectState {
+  var switched = false
+  val pending = ArrayList<String>()
+  var flushJob: Job? = null
 }
 
 class LanSignalingServer(
@@ -195,6 +243,7 @@ class LanSignalingServer(
   }
 
   fun unregisterViewer(clientId: String) {
+    inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
     if (removed != null) {
       removed.shutdown()
@@ -415,11 +464,66 @@ class LanSignalingServer(
 
   private fun authOkMessage(token: String): String = """{"type":"auth_ok","j":"$token"}"""
 
+  private val inboundDirect = ConcurrentHashMap<String, InboundDirectState>()
+
+  /**
+   * Koprüden gelen izleyici icin WebRTC veri kanali (yerel ag) acildi ya da kapandi. Aciksa iletiler
+   * koprü (site sunucusu) yerine dogrudan gider; gecikme yerel ag duzeyine iner. Kapaninca koprüye donulur.
+   */
+  fun setDirectTransport(clientId: String, sender: ((String) -> Boolean)?) {
+    val outbox = sessions[clientId] ?: return
+    if (sender == null) {
+      outbox.disableDirect()
+      inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
+    } else {
+      // Gelen yonun durumu kapanista sifirlanir; burada dokunulmaz (tahtanin isareti kanal acilmadan gelmis olabilir).
+      outbox.enableDirect(sender)
+    }
+  }
+
+  /** Tahtanin veri kanalindan gelen ileti. Gecis isareti koprüden gelene kadar (en cok 1 sn) bekletilir. */
+  fun handleDirectFrame(clientId: String, raw: String) {
+    if (!sessions.containsKey(clientId)) return
+    val st = inboundDirect.getOrPut(clientId) { InboundDirectState() }
+    synchronized(st) {
+      if (st.switched) {
+        handleRawClientFrame(clientId, raw)
+        return
+      }
+      if (st.pending.size < MAX_PENDING_DIRECT_FRAMES) st.pending.add(raw)
+      if (st.flushJob == null) {
+        st.flushJob = serverScope.launch {
+          delay(DIRECT_SWITCH_WAIT_MS)
+          flushInboundDirect(clientId)
+        }
+      }
+    }
+  }
+
+  private fun flushInboundDirect(clientId: String) {
+    val st = inboundDirect.getOrPut(clientId) { InboundDirectState() }
+    synchronized(st) {
+      if (st.switched) return
+      st.switched = true
+      st.flushJob?.cancel()
+      st.flushJob = null
+      val queued = st.pending.toList()
+      st.pending.clear()
+      for (frame in queued) handleRawClientFrame(clientId, frame)
+    }
+  }
+
   fun handleRawClientFrame(
     clientId: String,
     raw: String,
   ) {
     val outbox = sessions[clientId] ?: return
+
+    // Tahta veri kanalina gecti: koprüden gelen son ileti bu; kanaldan bekletilenler simdi islenir.
+    if (raw.length < 64 && raw.contains("\"dc_switch\"")) {
+      flushInboundDirect(clientId)
+      return
+    }
 
     runCatching {
       val json = JSONObject(raw)
@@ -609,6 +713,8 @@ class LanSignalingServer(
     private const val MAX_PENDING_APPROVALS = 3
     private const val MAX_REQUESTS_PER_MINUTE = 5
     private const val APPROVAL_TIMEOUT_MS = 60_000L
+    private const val DIRECT_SWITCH_WAIT_MS = 1_000L
+    private const val MAX_PENDING_DIRECT_FRAMES = 500
 
     /** Onay ekraninda gosterilecek kisa tarayici adi, or. "Chrome · Windows". */
     internal fun describeBrowser(userAgent: String?): String {

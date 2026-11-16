@@ -1530,10 +1530,100 @@ object WebViewerHtml {
         }
       });
 
-      function sendJson(payload) {
+      // Site uzerinden (koprü) bagliyken tablet goruntuyle ayni yerel yoldan bir veri kanali acar. Kanal aciksa
+      // kalem, dokunma ve ping site sunucusuna ugramadan gider; gecikme IP adresiyle baglanmadaki kadar duser.
+      const MAX_DIRECT_CHARS = 60000;
+      let dc = null;
+      let dcReady = false;
+      let dcInboundSwitched = false;
+      let dcInboundBuffer = [];
+      let dcFlushTimer = null;
+      let lastWsSendAt = 0;
+
+      function wsSendText(text) {
         if (ws && ws.readyState === WebSocket.OPEN) {
-          ws.send(JSON.stringify(payload));
+          ws.send(text);
+          lastWsSendAt = Date.now();
         }
+      }
+
+      function sendJson(payload) {
+        const text = JSON.stringify(payload);
+        const isWebRtc = typeof payload.type === 'string' && payload.type.indexOf('webrtc_') === 0;
+        if (!isWebRtc && dc && dcReady && dc.readyState === 'open' && text.length <= MAX_DIRECT_CHARS) {
+          try {
+            dc.send(text);
+            return;
+          } catch (_) {}
+        }
+        wsSendText(text);
+      }
+
+      function transportLabel() {
+        if (dcReady) return 'CANLI • Doğrudan (yerel ağ)';
+        if (window.EKRANCAST_WS_URL) return 'CANLI • Site köprüsü';
+        return 'CANLI • WebRTC P2P';
+      }
+
+      function refreshTransportBadge() {
+        if (connBadge.className === 'badge live' && connText.textContent.indexOf('CANLI •') === 0) {
+          connText.textContent = transportLabel();
+        }
+      }
+
+      function dispatchIncoming(raw) {
+        try {
+          handleSignalingMessage(JSON.parse(raw));
+        } catch (_) {}
+      }
+
+      // Tablet "dc_switch" isaretini koprüden yollar; ondan once kanaldan gelenler sirayi korumak icin bekletilir.
+      function flushDcInbound() {
+        if (dcFlushTimer) {
+          clearTimeout(dcFlushTimer);
+          dcFlushTimer = null;
+        }
+        if (dcInboundSwitched) return;
+        dcInboundSwitched = true;
+        const queued = dcInboundBuffer;
+        dcInboundBuffer = [];
+        queued.forEach(dispatchIncoming);
+      }
+
+      function detachDataChannel() {
+        if (dcFlushTimer) {
+          clearTimeout(dcFlushTimer);
+          dcFlushTimer = null;
+        }
+        dc = null;
+        dcReady = false;
+        dcInboundSwitched = false;
+        dcInboundBuffer = [];
+        refreshTransportBadge();
+      }
+
+      function attachDataChannel(channel) {
+        detachDataChannel();
+        dc = channel;
+        channel.onopen = () => {
+          if (dc !== channel) return;
+          // Koprüden giden son ileti gecis isareti; sonrakiler kanaldan.
+          wsSendText(JSON.stringify({ type: 'dc_switch' }));
+          dcReady = true;
+          refreshTransportBadge();
+        };
+        channel.onclose = () => {
+          if (dc === channel) detachDataChannel();
+        };
+        channel.onmessage = (evt) => {
+          if (dc !== channel || typeof evt.data !== 'string') return;
+          if (!dcInboundSwitched) {
+            if (dcInboundBuffer.length < 500) dcInboundBuffer.push(evt.data);
+            if (!dcFlushTimer) dcFlushTimer = setTimeout(flushDcInbound, 1000);
+            return;
+          }
+          dispatchIncoming(evt.data);
+        };
       }
 
       let remoteDescSet = false;
@@ -1556,12 +1646,19 @@ object WebViewerHtml {
       }
 
       function setupPeerConnection() {
+        detachDataChannel();
         if (pc) {
           try { pc.close(); } catch (_) {}
         }
         remoteDescSet = false;
         pendingRemoteIceCandidates = [];
         pc = new RTCPeerConnection({ iceServers: [] });
+
+        pc.ondatachannel = (event) => {
+          if (event.channel && event.channel.label === 'ekrancast') {
+            attachDataChannel(event.channel);
+          }
+        };
 
         pc.ontrack = (event) => {
           if (event.receiver) {
@@ -1599,7 +1696,7 @@ object WebViewerHtml {
           if (!pc) return;
           if (pc.connectionState === 'connected') {
             connBadge.className = 'badge live';
-            connText.textContent = 'CANLI • WebRTC P2P';
+            connText.textContent = transportLabel();
             video.play().catch(() => {});
             onVideoDimensionsReady();
           } else if (pc.connectionState === 'failed') {
@@ -1882,14 +1979,19 @@ object WebViewerHtml {
           if (pingTimer) clearInterval(pingTimer);
           pingTimer = setInterval(() => {
             sendJson({ type: 'ping', ts: Date.now(), rtt: lastRttMs });
+            // Ping veri kanalindan giderken koprü bosta kalmasin (site sunucusu bos baglantiyi kapatabilir).
+            if (dcReady && Date.now() - lastWsSendAt > 20000) {
+              wsSendText(JSON.stringify({ type: 'ka' }));
+            }
           }, 1500);
         };
 
         ws.onmessage = (evt) => {
-          try {
-            const msg = JSON.parse(evt.data);
-            handleSignalingMessage(msg);
-          } catch (_) {}
+          if (typeof evt.data === 'string' && evt.data.length < 64 && evt.data.indexOf('"dc_switch"') >= 0) {
+            flushDcInbound();
+            return;
+          }
+          dispatchIncoming(evt.data);
         };
 
         ws.onclose = () => {
