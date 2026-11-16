@@ -348,6 +348,17 @@ private fun FixedTopBroadcastBar(
             maxLines = 1,
             softWrap = false,
           )
+          Spacer(modifier = Modifier.width(6.dp))
+          // Yuklu surum (app/build.gradle.kts icindeki versionName)
+          Text(
+            text = "v" + com.example.BuildConfig.VERSION_NAME,
+            fontSize = 12.sp,
+            fontFamily = JetBrainsMonoFontFamily,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.testTag("app_version_label"),
+          )
         }
 
         StatusBadge(broadcastState = broadcastState)
