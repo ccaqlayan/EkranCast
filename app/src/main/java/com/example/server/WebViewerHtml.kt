@@ -1831,16 +1831,25 @@ object WebViewerHtml {
 
       let hasDisconnectedOnce = false;
       const AUTH_TOKEN_KEY = 'ekrancast_j';
+      const ACCESS_KEY_KEY = 'ekrancast_a';
       let authDenied = false;
 
       // Site karekod/kodla yonlendirirken tabletin erisim anahtarini adrese #a= ile ekler; elle yazilan adreste
       // anahtar yoktur, tablette onay istenir ve onaylaninca verilen jeton bu sekme icin saklanir.
+      // Anahtar bu sekmeye saklanip adres cubugundan silinir: tahtada adres gorunse de anahtar gorunmez.
       function buildWsUrl() {
         if (window.EKRANCAST_WS_URL) return window.EKRANCAST_WS_URL;
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const params = [];
         const keyMatch = /(?:^#|&)a=([0-9a-f]{32})/.exec(location.hash || '');
-        if (keyMatch) params.push('a=' + keyMatch[1]);
+        let accessKey = keyMatch ? keyMatch[1] : null;
+        if (accessKey) {
+          try { sessionStorage.setItem(ACCESS_KEY_KEY, accessKey); } catch (_) {}
+          try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+        } else {
+          try { accessKey = sessionStorage.getItem(ACCESS_KEY_KEY); } catch (_) {}
+        }
+        if (accessKey) params.push('a=' + accessKey);
         let token = null;
         try { token = sessionStorage.getItem(AUTH_TOKEN_KEY); } catch (_) {}
         if (token) params.push('j=' + encodeURIComponent(token));
