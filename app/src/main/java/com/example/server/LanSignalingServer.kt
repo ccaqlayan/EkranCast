@@ -18,17 +18,21 @@ import io.ktor.server.websocket.WebSockets
 import io.ktor.server.websocket.pingPeriod
 import io.ktor.server.websocket.timeout
 import io.ktor.server.websocket.webSocket
+import io.ktor.websocket.CloseReason
 import io.ktor.websocket.Frame
+import io.ktor.websocket.close
 import io.ktor.websocket.readText
 import io.ktor.websocket.send
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -44,6 +48,60 @@ interface WebRtcSignalingBridge {
 interface ViewerSession {
   val clientId: String
   suspend fun sendText(raw: String)
+
+  /** Izleyici iletileri yetistiremeyince baglantiyi kapatir; izleyici yeniden baglanip anlik goruntuyu alir. */
+  suspend fun close() = Unit
+}
+
+/**
+ * Bir izleyiciye giden iletilerin kuyrugu. Tek bir coroutine sirayla gonderir; boylece teklif/ICE ve
+ * cizgi noktalari hep yollandiklari sirada ulasir, yavas bir izleyici de bellegi sisiremez.
+ */
+private class ViewerOutbox(
+  val session: ViewerSession,
+  scope: CoroutineScope,
+  private val onOverflow: (ViewerOutbox) -> Unit,
+) {
+  private class Outgoing(val raw: String, val isAudio: Boolean)
+
+  private val channel = Channel<Outgoing>(OUTBOX_CAPACITY)
+  private val queuedAudio = AtomicInteger(0)
+
+  private val job: Job = scope.launch {
+    for (item in channel) {
+      if (item.isAudio) queuedAudio.decrementAndGet()
+      runCatching { session.sendText(item.raw) }
+    }
+  }
+
+  fun offer(raw: String) {
+    if (!channel.trySend(Outgoing(raw, isAudio = false)).isSuccess && !channel.isClosedForSend) {
+      onOverflow(this)
+    }
+  }
+
+  /** Ses parcalari beklemeye alinmaz: kuyrukta zaten birkac parca varsa yenisi atilir. */
+  fun offerAudio(raw: String) {
+    if (queuedAudio.get() >= MAX_QUEUED_AUDIO_FRAMES) return
+    queuedAudio.incrementAndGet()
+    if (!channel.trySend(Outgoing(raw, isAudio = true)).isSuccess) {
+      queuedAudio.decrementAndGet()
+    }
+  }
+
+  fun shutdown() {
+    channel.close()
+  }
+
+  fun cancelNow() {
+    channel.close()
+    job.cancel()
+  }
+
+  companion object {
+    const val OUTBOX_CAPACITY = 2048
+    const val MAX_QUEUED_AUDIO_FRAMES = 3
+  }
 }
 
 class LanSignalingServer(
@@ -52,7 +110,7 @@ class LanSignalingServer(
 ) {
   private val lock = Any()
   private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-  private val sessions = ConcurrentHashMap<String, ViewerSession>()
+  private val sessions = ConcurrentHashMap<String, ViewerOutbox>()
 
   @Volatile
   private var signalingBridge: WebRtcSignalingBridge? = initialSignalingBridge
@@ -68,7 +126,6 @@ class LanSignalingServer(
   private var audioStatusJob: Job? = null
   private var tabletScreenJob: Job? = null
   private var inkMirrorJob: Job? = null
-  private val inFlightAudioSends = ConcurrentHashMap<String, Boolean>()
 
   var boundPort: Int = 8080
     private set
@@ -89,57 +146,55 @@ class LanSignalingServer(
   }
 
   fun registerViewer(session: ViewerSession) {
-    sessions[session.clientId] = session
+    val outbox = ViewerOutbox(session, serverScope) { overflowed ->
+      // Izleyici iletileri yetistiremiyor: baglantiyi kapat, yeniden baglaninca her seyi bastan alir.
+      unregisterViewer(overflowed.session.clientId)
+      serverScope.launch { runCatching { overflowed.session.close() } }
+    }
+    sessions.put(session.clientId, outbox)?.cancelNow()
     BroadcastSessionHub.updateConnectedViewers(sessions.size)
 
-    serverScope.launch {
-      val effectiveStatus = if (signalingBridge != null) {
-        com.example.model.BroadcastStatus.LIVE
-      } else {
-        BroadcastSessionHub.broadcastState.value.status
-      }
+    val effectiveStatus = if (signalingBridge != null) {
+      com.example.model.BroadcastStatus.LIVE
+    } else {
+      BroadcastSessionHub.broadcastState.value.status
+    }
 
-      val statusMsg = WsProtocolMessage.BroadcastStatusUpdate(status = effectiveStatus)
-      val snapshot = WsProtocolMessage.CanvasSnapshot(syncEngine.strokes.value)
-      val remoteStatus = WsProtocolMessage.RemoteControlStatus(
-        enabled = BroadcastSessionHub.isAccessibilityEnabled.value,
-      )
-      val qualityMsg = WsProtocolMessage.StreamQualityUpdate(
-        config = BroadcastSessionHub.streamQuality.value,
-      )
-      val audioMsg = WsProtocolMessage.AudioStreamStatus(
-        enabled = BroadcastSessionHub.isAudioStreamEnabled.value,
-      )
-      val tabletScreenMsg = WsProtocolMessage.TabletScreenState(
-        on = BroadcastSessionHub.isTabletScreenOn.value,
-      )
+    // Ilk durum iletileri kuyruga hemen, sirasiyla konur; WebRTC teklifi hep bunlardan sonra gider.
+    val initial = listOf(
+      WsProtocolMessage.BroadcastStatusUpdate(status = effectiveStatus),
+      WsProtocolMessage.CanvasSnapshot(syncEngine.strokes.value),
+      WsProtocolMessage.RemoteControlStatus(enabled = BroadcastSessionHub.isAccessibilityEnabled.value),
+      WsProtocolMessage.StreamQualityUpdate(config = BroadcastSessionHub.streamQuality.value),
+      WsProtocolMessage.AudioStreamStatus(enabled = BroadcastSessionHub.isAudioStreamEnabled.value),
+      WsProtocolMessage.TabletScreenState(on = BroadcastSessionHub.isTabletScreenOn.value),
+      WsProtocolMessage.InkMirrorState(BroadcastSessionHub.isInkMirrorActive.value),
+    )
+    for (msg in initial) {
+      outbox.offer(SignalingProtocol.encode(msg))
+    }
 
-      runCatching {
-        session.sendText(SignalingProtocol.encode(statusMsg))
-        session.sendText(SignalingProtocol.encode(snapshot))
-        session.sendText(SignalingProtocol.encode(remoteStatus))
-        session.sendText(SignalingProtocol.encode(qualityMsg))
-        session.sendText(SignalingProtocol.encode(audioMsg))
-        session.sendText(SignalingProtocol.encode(tabletScreenMsg))
-        session.sendText(
-          SignalingProtocol.encode(WsProtocolMessage.InkMirrorState(BroadcastSessionHub.isInkMirrorActive.value))
-        )
-      }
-
-      // If signalingBridge is active, also trigger onClientReady so WebRTC negotiation begins
-      signalingBridge?.let { bridge ->
-        bridge.onClientReady(session.clientId) { msg ->
-          sendToSession(session.clientId, msg)
-        }
+    // If signalingBridge is active, also trigger onClientReady so WebRTC negotiation begins
+    signalingBridge?.let { bridge ->
+      bridge.onClientReady(session.clientId) { msg ->
+        sendToSession(session.clientId, msg)
       }
     }
   }
 
   fun unregisterViewer(clientId: String) {
-    inFlightAudioSends.remove(clientId)
-    if (sessions.remove(clientId) != null) {
+    val removed = sessions.remove(clientId)
+    if (removed != null) {
+      removed.shutdown()
       BroadcastSessionHub.updateConnectedViewers(sessions.size)
       signalingBridge?.onClientDisconnected(clientId)
+    }
+  }
+
+  private fun broadcastEncoded(encoded: String, excludeClientId: String? = null) {
+    for ((id, outbox) in sessions) {
+      if (id == excludeClientId) continue
+      outbox.offer(encoded)
     }
   }
 
@@ -227,6 +282,9 @@ class LanSignalingServer(
             override suspend fun sendText(raw: String) {
               send(raw)
             }
+            override suspend fun close() {
+              this@webSocket.close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Izleyici yetisemedi"))
+            }
           }
           registerViewer(ktorSession)
 
@@ -249,7 +307,7 @@ class LanSignalingServer(
     clientId: String,
     raw: String,
   ) {
-    val session = sessions[clientId] ?: return
+    val outbox = sessions[clientId] ?: return
 
     runCatching {
       val json = JSONObject(raw)
@@ -271,9 +329,7 @@ class LanSignalingServer(
           val statusMsg = WsProtocolMessage.BroadcastStatusUpdate(
             status = BroadcastSessionHub.broadcastState.value.status,
           )
-          serverScope.launch {
-            runCatching { session.sendText(SignalingProtocol.encode(statusMsg)) }
-          }
+          outbox.offer(SignalingProtocol.encode(statusMsg))
         }
       }
       is WsProtocolMessage.WebRtcAnswer -> {
@@ -290,9 +346,7 @@ class LanSignalingServer(
       is WsProtocolMessage.Ping -> {
         decoded.reportedRttMs?.let { BroadcastSessionHub.updateLatencyMs(it) }
         val pong = WsProtocolMessage.Pong(timestampMs = decoded.timestampMs)
-        serverScope.launch {
-          runCatching { session.sendText(SignalingProtocol.encode(pong)) }
-        }
+        outbox.offer(SignalingProtocol.encode(pong))
       }
       is WsProtocolMessage.RemoteTap,
       is WsProtocolMessage.RemoteLongPress,
@@ -303,9 +357,7 @@ class LanSignalingServer(
         val dispatched = BroadcastSessionHub.handleRemoteControlMessage(decoded)
         if (!dispatched) {
           val disabledNotice = WsProtocolMessage.RemoteControlStatus(enabled = false)
-          serverScope.launch {
-            runCatching { session.sendText(SignalingProtocol.encode(disabledNotice)) }
-          }
+          outbox.offer(SignalingProtocol.encode(disabledNotice))
         }
       }
       is WsProtocolMessage.StreamQualityUpdate -> {
@@ -315,9 +367,7 @@ class LanSignalingServer(
       is WsProtocolMessage.SetAudioStreamRequest -> {
         val resultMsg = BroadcastSessionHub.handleRemoteAudioStreamRequest(decoded.enabled)
         if (!resultMsg.enabled && resultMsg.reason != null) {
-          serverScope.launch {
-            runCatching { session.sendText(SignalingProtocol.encode(resultMsg)) }
-          }
+          outbox.offer(SignalingProtocol.encode(resultMsg))
         }
       }
       WsProtocolMessage.StopBroadcastRequest -> {
@@ -332,52 +382,28 @@ class LanSignalingServer(
   fun broadcastAudioFrame(frame: WsProtocolMessage.AudioPcmFrame) {
     if (sessions.isEmpty()) return
     val encoded = SignalingProtocol.encode(frame)
-    for ((id, session) in sessions) {
-      if (inFlightAudioSends.putIfAbsent(id, true) == null) {
-        serverScope.launch {
-          try {
-            runCatching { session.sendText(encoded) }
-          } finally {
-            inFlightAudioSends.remove(id)
-          }
-        }
-      }
+    for ((_, outbox) in sessions) {
+      outbox.offerAudio(encoded)
     }
   }
 
   fun broadcastAudioStatus(status: WsProtocolMessage.AudioStreamStatus) {
     if (sessions.isEmpty()) return
-    val encoded = SignalingProtocol.encode(status)
-    for ((_, session) in sessions) {
-      serverScope.launch {
-        runCatching { session.sendText(encoded) }
-      }
-    }
+    broadcastEncoded(SignalingProtocol.encode(status))
   }
 
   private fun startOutboundFanout() {
     broadcastCollectorJob?.cancel()
     broadcastCollectorJob = serverScope.launch {
       syncEngine.outboundMessages.collect { envelope ->
-        val encoded = SignalingProtocol.encode(envelope.message)
-        for ((id, session) in sessions) {
-          if (id == envelope.excludeClientId) continue
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(envelope.message), envelope.excludeClientId)
       }
     }
 
     a11yStatusJob?.cancel()
     a11yStatusJob = serverScope.launch {
       BroadcastSessionHub.isAccessibilityEnabled.collect { enabled ->
-        val encoded = SignalingProtocol.encode(WsProtocolMessage.RemoteControlStatus(enabled))
-        for ((_, session) in sessions) {
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.RemoteControlStatus(enabled)))
       }
     }
 
@@ -386,13 +412,7 @@ class LanSignalingServer(
       BroadcastSessionHub.streamQuality.collect { config ->
         val originId = lastQualityOriginClientId
         lastQualityOriginClientId = null
-        val encoded = SignalingProtocol.encode(WsProtocolMessage.StreamQualityUpdate(config))
-        for ((id, session) in sessions) {
-          if (id == originId) continue
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.StreamQualityUpdate(config)), originId)
       }
     }
 
@@ -402,58 +422,35 @@ class LanSignalingServer(
         .map { it.status }
         .distinctUntilChanged()
         .collect { status ->
-          val encoded = SignalingProtocol.encode(WsProtocolMessage.BroadcastStatusUpdate(status))
-          for ((_, session) in sessions) {
-            launch {
-              runCatching { session.sendText(encoded) }
-            }
-          }
+          broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.BroadcastStatusUpdate(status)))
         }
     }
 
     audioStatusJob?.cancel()
     audioStatusJob = serverScope.launch {
       BroadcastSessionHub.isAudioStreamEnabled.collect { enabled ->
-        val encoded = SignalingProtocol.encode(WsProtocolMessage.AudioStreamStatus(enabled))
-        for ((_, session) in sessions) {
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.AudioStreamStatus(enabled)))
       }
     }
 
     inkMirrorJob?.cancel()
     inkMirrorJob = serverScope.launch {
       BroadcastSessionHub.isInkMirrorActive.collect { active ->
-        val encoded = SignalingProtocol.encode(WsProtocolMessage.InkMirrorState(on = active))
-        for ((_, session) in sessions) {
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.InkMirrorState(on = active)))
       }
     }
 
     tabletScreenJob?.cancel()
     tabletScreenJob = serverScope.launch {
       BroadcastSessionHub.isTabletScreenOn.collect { screenOn ->
-        val encoded = SignalingProtocol.encode(WsProtocolMessage.TabletScreenState(on = screenOn))
-        for ((_, session) in sessions) {
-          launch {
-            runCatching { session.sendText(encoded) }
-          }
-        }
+        broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.TabletScreenState(on = screenOn)))
       }
     }
   }
 
   fun sendToSession(clientId: String, message: WsProtocolMessage) {
-    val session = sessions[clientId] ?: return
-    val encoded = SignalingProtocol.encode(message)
-    serverScope.launch {
-      runCatching { session.sendText(encoded) }
-    }
+    val outbox = sessions[clientId] ?: return
+    outbox.offer(SignalingProtocol.encode(message))
   }
 
   fun stop() {
@@ -477,7 +474,9 @@ class LanSignalingServer(
     tabletScreenJob = null
     inkMirrorJob?.cancel()
     inkMirrorJob = null
-    inFlightAudioSends.clear()
+    for ((_, outbox) in sessions) {
+      outbox.cancelNow()
+    }
     sessions.clear()
     BroadcastSessionHub.updateConnectedViewers(0)
     runCatching { engine?.stop(gracePeriodMillis = 150, timeoutMillis = 400) }

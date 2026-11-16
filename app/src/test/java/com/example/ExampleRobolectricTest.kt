@@ -303,4 +303,53 @@ class ExampleRobolectricTest {
     org.junit.Assert.assertTrue(encoded.contains("\"layer\":\"p1\""))
     org.junit.Assert.assertTrue(encoded.contains("\"done\":true"))
   }
+
+  @Test
+  fun lanServerOutbox_keepsMessageOrderAndCapsQueuedAudio() {
+    val server = LanSignalingServer(AnnotationSyncEngine())
+    val received = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val gate = java.util.concurrent.CountDownLatch(1)
+    val session = object : com.example.server.ViewerSession {
+      override val clientId: String = "sira-testi"
+      override suspend fun sendText(raw: String) {
+        // Gonderim yavas olsun ki sirasiz gonderim varsa ortaya ciksin.
+        kotlinx.coroutines.yield()
+        received.add(raw)
+        if (raw.contains("\"ts\":499")) gate.countDown()
+      }
+    }
+    try {
+      server.registerViewer(session)
+      repeat(500) { i -> server.sendToSession("sira-testi", WsProtocolMessage.Pong(timestampMs = i.toLong())) }
+      assertTrue(gate.await(10, java.util.concurrent.TimeUnit.SECONDS))
+      val order = received.toList()
+        .map { org.json.JSONObject(it) }
+        .filter { it.optString("type") == "pong" }
+        .map { it.getLong("ts") }
+      assertEquals((0L until 500L).toList(), order)
+
+      // Ses: bekleyen parca sinirini asanlar atilir, kuyruk sismez.
+      val blocked = java.util.concurrent.CountDownLatch(1)
+      val audioSent = java.util.concurrent.atomic.AtomicInteger(0)
+      val slow = object : com.example.server.ViewerSession {
+        override val clientId: String = "ses-testi"
+        override suspend fun sendText(raw: String) {
+          if (raw.contains("audio_frame")) {
+            audioSent.incrementAndGet()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+              blocked.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+          }
+        }
+      }
+      server.registerViewer(slow)
+      Thread.sleep(200)
+      repeat(50) { server.broadcastAudioFrame(WsProtocolMessage.AudioPcmFrame(24000, "AAAA")) }
+      blocked.countDown()
+      Thread.sleep(500)
+      assertTrue("gonderilen ses parcasi: ${audioSent.get()}", audioSent.get() in 1..4)
+    } finally {
+      server.release()
+    }
+  }
 }
