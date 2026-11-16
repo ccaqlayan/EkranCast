@@ -766,6 +766,9 @@ class SystemOverlayManager(
       .setDuration(140L)
       .withEndAction {
         detachBubbleWindowOnMainThread()
+        // Palet cop kutusuna atilinca ekran ustundeki butun cizgiler de silinir (tablet ve tahtalar).
+        // Beyaz/kara tahta sayfalarina dokunulmaz.
+        BroadcastSessionHub.syncEngine.clearAll()
         BroadcastSessionHub.setFloatingButtonHidden(true)
         Toast.makeText(
           baseContext.applicationContext,
@@ -949,7 +952,9 @@ class SystemOverlayManager(
     return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
       val im = appOverlayContext.getSystemService(Context.INPUT_SERVICE) as? InputManager
       val maxAllowed = runCatching { im?.maximumObscuringOpacityForTouch }.getOrNull() ?: 0.8f
-      (maxAllowed * 0.72f).coerceIn(0.40f, 0.58f)
+      // Android 12+ bu sinirin ustundeki opakliktaki baska uygulama pencerelerinden dokunmayi gecirmez.
+      // Sinira olabildigince yakin tutulur: cizgiler tablette ve videoda soluk gorunmesin.
+      (maxAllowed - 0.02f).coerceIn(0.40f, 0.78f)
     } else {
       1.0f
     }

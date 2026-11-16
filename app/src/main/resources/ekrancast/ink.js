@@ -98,7 +98,7 @@
       shape: 'LINE',
       eraserMode: 'stroke',
       eraserSize: 1,
-      colors: { PEN: '#E11D48', HIGHLIGHTER: '#FACC15' },
+      colors: { PEN: '#DC2626', HIGHLIGHTER: '#FACC15' },
       widths: { PEN: 5, HIGHLIGHTER: 9 },
       recent: [],
       pattern: 'plain',
@@ -160,7 +160,12 @@
       if ((s.layer || '') !== currentLayer()) return false;
       if (s.layer) return true;
       if (frozenAt && s.t0 >= frozenAt) return true;
-      if (s.author !== 'BROWSER') return false;
+      if (s.author !== 'BROWSER') {
+        // Tabletin kalem cizgisi videoda var ama video sikistirmasi ince cizginin rengini soluklastiriyor
+        // (kirmizi pembe gorunuyordu). Tahta ayni cizgiyi gercek renginde ustune cizer. Fosforlu cizilmez:
+        // iki yari saydam kopya ust uste koyulasir.
+        return s.tool !== 'HIGHLIGHTER';
+      }
       if (usesHandoff(s) && s.done && (!s.handoffAt || now >= s.handoffAt)) return false;
       return true;
     }
@@ -202,11 +207,13 @@
       if (!n) return;
       var hl = s.tool === 'HIGHLIGHTER';
       var bw = strokeBaseWidth(s);
+      // Tablet cizgisinin videodaki bulanik kopyasini tamamen ortmek icin biraz kalin cizilir.
+      if (s.author === 'TABLET' && !hl) bw = bw * 1.08 + 1.2;
       var lw = hl ? bw * 2.4 : bw;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.strokeStyle = s.colorHex || '#E11D48';
-      ctx.fillStyle = s.colorHex || '#E11D48';
+      ctx.strokeStyle = s.colorHex || '#DC2626';
+      ctx.fillStyle = s.colorHex || '#DC2626';
       ctx.globalAlpha = (hl ? 0.36 : 1) * alphaMul;
       var i;
       if (n === 1) {
@@ -976,7 +983,7 @@
               return { x: Number(p.x) || 0, y: Number(p.y) || 0, p: typeof p.p === 'number' ? p.p : 1 };
             }) : [];
             var st = {
-              id: raw.id, author: raw.author || 'TABLET', tool: raw.tool || 'PEN', colorHex: raw.colorHex || '#E11D48',
+              id: raw.id, author: raw.author || 'TABLET', tool: raw.tool || 'PEN', colorHex: raw.colorHex || '#DC2626',
               normalizedWidth: raw.normalizedWidth || 0.005, ephemeral: Boolean(raw.ephemeral),
               layer: raw.layer || '', kind: raw.kind || '', points: points, varp: hasVarP(points),
               done: raw.done !== false, mine: false, synced: true, t0: 0, lastUpd: now
@@ -1001,7 +1008,7 @@
         case 'stroke_start': {
           var p0 = { x: msg.x, y: msg.y, p: typeof msg.p === 'number' ? msg.p : 1 };
           s = {
-            id: msg.id, author: msg.author || 'TABLET', tool: msg.tool || 'PEN', colorHex: msg.colorHex || '#E11D48',
+            id: msg.id, author: msg.author || 'TABLET', tool: msg.tool || 'PEN', colorHex: msg.colorHex || '#DC2626',
             normalizedWidth: msg.normalizedWidth || 0.005, ephemeral: Boolean(msg.ephemeral),
             layer: msg.layer || '', kind: msg.kind || '', points: [p0], varp: Math.abs(p0.p - 1) > 0.03,
             done: false, mine: false, synced: true, t0: now, lastUpd: now
@@ -1043,7 +1050,7 @@
           var pts = flatToPoints(msg.pts);
           var existed = strokes.has(msg.id);
           s = {
-            id: msg.id, author: msg.author || 'BROWSER', tool: msg.tool || 'PEN', colorHex: msg.colorHex || '#E11D48',
+            id: msg.id, author: msg.author || 'BROWSER', tool: msg.tool || 'PEN', colorHex: msg.colorHex || '#DC2626',
             normalizedWidth: msg.normalizedWidth || 0.005, ephemeral: false,
             layer: msg.layer || '', kind: msg.kind || '', points: pts, varp: hasVarP(pts),
             done: true, mine: false, synced: true, t0: now, lastUpd: now

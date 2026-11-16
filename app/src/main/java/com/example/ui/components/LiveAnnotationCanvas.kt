@@ -356,7 +356,7 @@ fun parseHexColorSafe(hex: String): Color {
     when (clean.length) {
       6 -> Color(0xFF000000L or rgb)
       8 -> Color(rgb)
-      else -> Color(0xFFFF3B5C)
+      else -> Color(0xFFDC2626)
     }
-  }.getOrDefault(Color(0xFFFF3B5C))
+  }.getOrDefault(Color(0xFFDC2626))
 }

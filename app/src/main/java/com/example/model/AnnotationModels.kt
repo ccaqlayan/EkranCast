@@ -46,7 +46,7 @@ data class AnnotationStroke(
 
 data class SharedBrushSettings(
   val selectedTool: DrawingTool = DrawingTool.PEN,
-  val selectedColorHex: String = "#FF3B5C",
+  val selectedColorHex: String = "#DC2626",
   val strokeScale: Float = 5f,
   val isEphemeralMode: Boolean = false,
   val isOverlayInteractiveDraw: Boolean = false,

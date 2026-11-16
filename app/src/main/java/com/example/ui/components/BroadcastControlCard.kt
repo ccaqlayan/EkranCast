@@ -16,6 +16,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -1407,6 +1410,9 @@ private fun SettingsSheetOrSidePanel(
             .clickable(enabled = false) {}
             .testTag("settings_panel"),
         ) {
+          // Android 15+ pencereyi sistem cubuklarinin arkasina uzatiyor; en alttaki
+          // "Hatirlanan tahtalari sifirla" dugmesi alt gezinme cubugunun altinda kaliyordu.
+          Box(modifier = Modifier.windowInsetsPadding(WindowInsets.systemBars)) {
           SettingsPanelContent(
             includeStreamQuality = false,
             streamQuality = streamQuality,
@@ -1429,6 +1435,7 @@ private fun SettingsSheetOrSidePanel(
             onQualityPercentChange = onQualityPercentChange,
             onApplyPreset = onApplyPreset,
           )
+          }
         }
       }
     }

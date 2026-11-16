@@ -14,6 +14,9 @@ Bu depo hem bu bilgisayardan (Claude Code) hem de Google AI Studio'dan düzenlen
 - Her değişiklik commit edilir ve GitHub'a (`main` dalı) gönderilir.
 - Çalışmaya başlamadan önce `git pull` ile son hâl alınır; iki taraf aynı anda değişiklik yapmamalıdır.
 
+## Renkler
+- Tablet paleti (`ui/theme/Color.kt`, `StudioInkPalette`) ile tahtanın renkleri (`resources/ekrancast/ink_popovers.html`) aynı 8 renktir; biri değişirse öteki de değişir.
+
 ## Dokunulmayacaklar
 - `app/build.gradle.kts` içindeki `signingConfigs` ve `signingConfig` satırları (AI Studio için gerekli).
 - `debug.keystore` ve `local.properties` depoya eklenmez (.gitignore'da).
@@ -21,5 +24,5 @@ Bu depo hem bu bilgisayardan (Claude Code) hem de Google AI Studio'dan düzenlen
 ## Tahtadaki izleme sayfası ve kalem
 - İzleme sayfasının iskeleti `app/src/main/java/com/example/server/WebViewerHtml.kt` içindedir (Kotlin metni; içinde `$` kullanılmaz).
 - Kalem motoru, araç çubuğu ve stiller ayrı dosyalardadır: `app/src/main/resources/ekrancast/` (`ink.js`, `ink.css`, `ink_toolbar.html`, `ink_popovers.html`). Sayfa oluşturulurken iskeletteki `__INK_...__` işaretlerinin yerine konur.
-- Çizgi kuralı: ekran üstü katmanda (layer "") tablet bütün çizgileri kendi ekranına çizer; tahta yalnızca kendi kalem çizgilerini ayrıca net olarak çizer (tablet onları biraz ince çizer, altta kalır). Tabletin çizgileri ve bitmiş fosforlu çizgiler tahtada yalnızca videodan görünür. Beyaz/kara tahta sayfaları (layer "p1", "p2"…) tablette çizilmez.
+- Çizgi kuralı: ekran üstü katmanda (layer "") tablet bütün çizgileri kendi ekranına çizer, yani hepsi videoda vardır. Tahta, kalem çizgilerini (kendi çizdikleri ve tabletten gelenler) ayrıca net ve gerçek renginde videonun üstüne çizer: video sıkıştırması ince çizginin rengini soluklaştırır. Tablet tahtanın çizgilerini biraz ince çizer, tahta tabletinkileri biraz kalın çizer; böylece videodaki kopya altta kalır. Fosforlu çizgiler tahtada bitince yalnızca videodan görünür (iki yarı saydam kopya üst üste koyulaşır). Beyaz/kara tahta sayfaları (layer "p1", "p2"…) tablette çizilmez.
 - `ink.js` değişince derlemeden önce `node --check` ile sözdizimi denetlenir.

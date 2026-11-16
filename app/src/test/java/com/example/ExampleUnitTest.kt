@@ -545,7 +545,7 @@ class ExampleUnitTest {
     // 5. Izleme sayfasi kalem motorunu icerir: tabletin cizgileri yalnizca videodan gorunur (ikinci kopya cizilmez).
     val html = com.example.server.WebViewerHtml.buildHtml()
     assertTrue(html.contains("window.EkranInk"))
-    assertTrue(html.contains("if (s.author !== 'BROWSER') return false;"))
+    assertTrue(html.contains("return s.tool !== 'HIGHLIGHTER';"))
     assertTrue(!html.contains("__INK_"))
   }
 

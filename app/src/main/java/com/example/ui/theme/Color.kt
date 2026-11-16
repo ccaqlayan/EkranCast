@@ -24,11 +24,13 @@ data class InkSwatch(
 )
 
 val StudioInkPalette = listOf(
-  InkSwatch("Sinyal Kırmızı", "#FF3B5C", Color(0xFFFF3B5C)),
-  InkSwatch("Elektrik Mavi", "#00E5FF", Color(0xFF00E5FF)),
-  InkSwatch("Koyu Mavi", "#1D4ED8", Color(0xFF1D4ED8)),
-  InkSwatch("Fosforlu Sarı", "#FACC15", Color(0xFFFACC15)),
-  InkSwatch("Zümrüt Yeşil", "#10B981", Color(0xFF10B981)),
-  InkSwatch("Canlı Turuncu", "#FB923C", Color(0xFFFB923C)),
-  InkSwatch("Saf Beyaz", "#FFFFFF", Color(0xFFFFFFFF)),
+  // Tahtadaki arac cubugunun renkleriyle ayni (resources/ekrancast/ink_popovers.html).
+  InkSwatch("Kırmızı", "#DC2626", Color(0xFFDC2626)),
+  InkSwatch("Mavi", "#1D4ED8", Color(0xFF1D4ED8)),
+  InkSwatch("Yeşil", "#16A34A", Color(0xFF16A34A)),
+  InkSwatch("Sarı", "#FACC15", Color(0xFFFACC15)),
+  InkSwatch("Turuncu", "#F97316", Color(0xFFF97316)),
+  InkSwatch("Mor", "#9333EA", Color(0xFF9333EA)),
+  InkSwatch("Siyah", "#111827", Color(0xFF111827)),
+  InkSwatch("Beyaz", "#FFFFFF", Color(0xFFFFFFFF)),
 )
