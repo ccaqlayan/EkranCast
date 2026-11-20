@@ -37,8 +37,8 @@ object BroadcastSessionHub {
 
   private val hubScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-  /** Uygulama arkadayken ve yayin yokken yerel sunucu bu sure sonunda kapanir. */
-  private const val IDLE_SERVER_STOP_DELAY_MS = 60_000L
+  /** Uygulama arkadayken ve yayin yokken yerel sunucu bu sure (15 dk) sonunda kapanir. */
+  private const val IDLE_SERVER_STOP_DELAY_MS = 15 * 60_000L
 
   @Volatile
   private var lanServerStoppedForIdle = false
@@ -80,7 +80,7 @@ object BroadcastSessionHub {
     status == BroadcastStatus.LIVE || status == BroadcastStatus.STARTING || status == BroadcastStatus.PAUSED
 
   /**
-   * Uygulama arkadayken ve yayin yokken yerel sunucu bir dakika sonra kapatilir (okul agindan kimse
+   * Uygulama arkadayken ve yayin yokken yerel sunucu 15 dakika sonra kapatilir (okul agindan kimse
    * tablete ulasamasin); uygulama one gelince ya da yayin baslayinca yeniden acilir.
    */
   private fun startIdleServerWatcher() {

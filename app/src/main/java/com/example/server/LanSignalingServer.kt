@@ -144,7 +144,7 @@ private class ViewerOutbox(
   companion object {
     const val OUTBOX_CAPACITY = 2048
     const val MAX_QUEUED_AUDIO_FRAMES = 3
-    const val MAX_DIRECT_CHARS = 60_000
+    const val MAX_DIRECT_CHARS = 120_000
     const val DIRECT_SWITCH_MARKER = """{"type":"dc_switch"}"""
     const val WEBRTC_TYPE_PREFIX = """{"type":"webrtc_"""
   }

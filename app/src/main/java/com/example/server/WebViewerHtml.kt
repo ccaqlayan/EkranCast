@@ -1532,7 +1532,7 @@ object WebViewerHtml {
 
       // Site uzerinden (koprü) bagliyken tablet goruntuyle ayni yerel yoldan bir veri kanali acar. Kanal aciksa
       // kalem, dokunma ve ping site sunucusuna ugramadan gider; gecikme IP adresiyle baglanmadaki kadar duser.
-      const MAX_DIRECT_CHARS = 60000;
+      const MAX_DIRECT_CHARS = 120000;
       let dc = null;
       let dcReady = false;
       let dcInboundSwitched = false;
