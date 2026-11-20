@@ -3,7 +3,6 @@ package com.example.service
 import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
-import android.hardware.display.VirtualDisplay
 import android.media.projection.MediaProjection
 import android.os.Build
 import android.os.SystemClock
@@ -37,7 +36,6 @@ import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpParameters
 import org.webrtc.RtpSender
 import org.webrtc.RtpTransceiver
-import org.webrtc.ScreenCapturerAndroid
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -202,7 +200,7 @@ class WebRtcBroadcastEngine(
   private var eglBase: EglBase? = null
   private var factory: PeerConnectionFactory? = null
   private var surfaceTextureHelper: SurfaceTextureHelper? = null
-  private var screenCapturer: ScreenCapturerAndroid? = null
+  private var screenCapturer: EkranScreenCapturer? = null
   private var adaptiveObserver: AdaptiveCapturerObserver? = null
   private var videoSource: VideoSource? = null
   private var localVideoTrack: VideoTrack? = null
@@ -261,7 +259,7 @@ class WebRtcBroadcastEngine(
       }
     }
 
-    val capturer = ScreenCapturerAndroid(permissionResultData, projectionCallback)
+    val capturer = EkranScreenCapturer(permissionResultData, projectionCallback)
     screenCapturer = capturer
 
     val textureHelper = SurfaceTextureHelper.create("EkranCastCapture", rootEgl.eglBaseContext)
@@ -313,18 +311,7 @@ class WebRtcBroadcastEngine(
   }
 
   fun getActiveMediaProjection(): MediaProjection? {
-    val capturer = screenCapturer ?: return null
-    return runCatching {
-      val getter = ScreenCapturerAndroid::class.java.getDeclaredMethod("getMediaProjection").apply {
-        isAccessible = true
-      }
-      getter.invoke(capturer) as? MediaProjection
-    }.getOrNull() ?: runCatching {
-      val field = ScreenCapturerAndroid::class.java.getDeclaredField("mediaProjection").apply {
-        isAccessible = true
-      }
-      field.get(capturer) as? MediaProjection
-    }.getOrNull()
+    return screenCapturer?.mediaProjection
   }
 
   fun requestImmediateFrame() {
@@ -377,28 +364,13 @@ class WebRtcBroadcastEngine(
     val helper = surfaceTextureHelper ?: return false
 
     val inPlaceResized = runCatching {
-      val vdField = ScreenCapturerAndroid::class.java.getDeclaredField("virtualDisplay").apply {
-        isAccessible = true
-      }
-      val virtualDisplay = vdField.get(capturer) as? VirtualDisplay
-      if (virtualDisplay != null) {
-        runCatching {
-          ScreenCapturerAndroid::class.java.getDeclaredField("width").apply {
-            isAccessible = true
-            setInt(capturer, baseW)
-          }
-          ScreenCapturerAndroid::class.java.getDeclaredField("height").apply {
-            isAccessible = true
-            setInt(capturer, baseH)
-          }
-        }
+      if (capturer.virtualDisplay != null) {
         val latch = CountDownLatch(1)
+        var resized = false
         var resizeError: Throwable? = null
         helper.handler.post {
           try {
-            helper.surfaceTexture.setDefaultBufferSize(baseW, baseH)
-            helper.setTextureSize(baseW, baseH)
-            virtualDisplay.resize(baseW, baseH, VIRTUAL_DISPLAY_DPI)
+            resized = capturer.resizeInPlace(baseW, baseH, VIRTUAL_DISPLAY_DPI)
           } catch (t: Throwable) {
             resizeError = t
           } finally {
@@ -409,7 +381,7 @@ class WebRtcBroadcastEngine(
           throw IllegalStateException("Yakalama yuzeyi 800 ms icinde yeniden boyutlandirilamadi")
         }
         resizeError?.let { throw it }
-        true
+        resized
       } else {
         false
       }
