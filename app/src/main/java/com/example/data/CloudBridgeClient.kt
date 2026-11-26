@@ -120,6 +120,10 @@ class CloudBridgeClient(
   @Volatile
   private var activeBridgeWs: WebSocket? = null
 
+  /** Tahta kopru istediyse bu ana kadar kopru acik tutulur (sunucu her duyuruda yeniler). */
+  @Volatile
+  private var bridgeRequestedUntilMs: Long = 0L
+
   @Volatile
   private var isDuyurOk: Boolean = false
 
@@ -329,6 +333,7 @@ class CloudBridgeClient(
       val sonrakiSn = json.optInt("sonrakiSn", DEFAULT_ANNOUNCE_INTERVAL_SEC).coerceIn(5, 180)
       nextDelaySeconds = sonrakiSn
       skipImmediateAnnounceUntilMs = System.currentTimeMillis() + (sonrakiSn * 1000L)
+      noteBridgeRequest(json)
       isDuyurOk = true
       hasDuyurFailed = false
       lastDuyurError = null
@@ -364,14 +369,30 @@ class CloudBridgeClient(
     )
   }
 
+  /**
+   * Site, bir tahta "Site uzerinden ac" dediginde duyuru/eslesme yanitinda `kopru: true` doner.
+   * Kopru yalnizca o zaman acilir; acik kalan bir WebSocket Cloud Run'da surekli faturalandigi icin
+   * tablet kopruyu kendiliginden acik tutmaz.
+   */
+  private fun noteBridgeRequest(json: JSONObject) {
+    if (json.optBoolean("kopru", false)) {
+      bridgeRequestedUntilMs = System.currentTimeMillis() + BRIDGE_REQUEST_TTL_MS
+      bridgeWakeChannel.trySend(Unit)
+    }
+  }
+
+  private fun isBridgeRequested(): Boolean = System.currentTimeMillis() < bridgeRequestedUntilMs
+
   private fun updateEffectiveConnectionStatus() {
     val remember = _uiState.value.rememberBoardsEnabled
     val reasonLabel: String?
+    // Kopru yalnizca istenince acildigi icin "bagli" durumu duyurunun basarisina bakar.
+    val bridgeProblem = hasBridgeFailed && (isBridgeRequested() || activeBridgeWs != null)
     val newStatus = if (remember) {
-      if (isDuyurOk && isBridgeReady) {
+      if (isDuyurOk && !bridgeProblem) {
         reasonLabel = null
         CloudBridgeConnectionStatus.CONNECTED
-      } else if (hasDuyurFailed || hasBridgeFailed) {
+      } else if (hasDuyurFailed || bridgeProblem) {
         reasonLabel = (lastDuyurError ?: lastBridgeError)?.type?.shortLabel
         CloudBridgeConnectionStatus.UNREACHABLE
       } else {
@@ -406,6 +427,7 @@ class CloudBridgeClient(
       var backoffIndex = 0
       var lastTargetIp: String? = null
       var lastTargetPort: Int = 0
+      var lastBridgeUseMs = 0L
 
       while (true) {
         val bState = BroadcastSessionHub.broadcastState.value
@@ -416,18 +438,27 @@ class CloudBridgeClient(
         val isServerUp = BroadcastSessionHub.lanServer.isRunning
         val ip = bState.localIp?.trim()
         val port = bState.port
+        val now = System.currentTimeMillis()
+        val remoteViewers = BroadcastSessionHub.lanServer.remoteViewerCount()
+        if (remoteViewers > 0 || now < bridgeRequestedUntilMs) lastBridgeUseMs = now
 
         val shouldConnect = isServerUp &&
           isValidLanIpv4(ip) &&
           port in 1024..65535 &&
-          (inForeground || isBroadcastActive)
+          (inForeground || isBroadcastActive) &&
+          shouldKeepBridge(now, bridgeRequestedUntilMs, remoteViewers, lastBridgeUseMs)
 
         if (!shouldConnect) {
-          disconnectBridgeWebSocket(code = 1000, reason = "Tablet durdu")
+          if (activeBridgeWs != null) {
+            disconnectBridgeWebSocket(code = 1000, reason = "Kullanilmiyor")
+            hasBridgeFailed = false
+            lastBridgeError = null
+            updateEffectiveConnectionStatus()
+          }
           backoffIndex = 0
           lastTargetIp = null
           lastTargetPort = 0
-          bridgeWakeChannel.receive()
+          withTimeoutOrNull(BRIDGE_RECHECK_MS) { bridgeWakeChannel.receive() }
           continue
         }
 
@@ -441,7 +472,7 @@ class CloudBridgeClient(
         lastTargetPort = port
 
         if (activeBridgeWs != null) {
-          bridgeWakeChannel.receive()
+          withTimeoutOrNull(BRIDGE_RECHECK_MS) { bridgeWakeChannel.receive() }
           continue
         }
 
@@ -473,7 +504,7 @@ class CloudBridgeClient(
           }
         )
 
-        bridgeWakeChannel.receive()
+        withTimeoutOrNull(BRIDGE_RECHECK_MS) { bridgeWakeChannel.receive() }
       }
     }
   }
@@ -723,6 +754,7 @@ class CloudBridgeClient(
       )
       val outcome = postJson("duyur", body)
       if (outcome.statusCode in 200..299 && outcome.body.optBoolean("tamam", false)) {
+        noteBridgeRequest(outcome.body)
         isDuyurOk = true
         hasDuyurFailed = false
         lastDuyurError = null
@@ -810,6 +842,19 @@ class CloudBridgeClient(
     private const val KEY_REMEMBER_BOARDS = "remember_boards_enabled"
     private const val TIMEOUT_MS = 15000
     private const val DEFAULT_ANNOUNCE_INTERVAL_SEC = 30
+    const val BRIDGE_REQUEST_TTL_MS = 90_000L
+    const val BRIDGE_IDLE_CLOSE_MS = 60_000L
+    private const val BRIDGE_RECHECK_MS = 10_000L
+
+    /**
+     * Kopru acik kalmali mi? Tahtadan kopru istegi suruyorsa, kopruden bagli izleyici varsa ya da son
+     * kullanimdan beri 60 sn gecmediyse evet; aksi halde kapanir (Cloud Run bos baglantiyi faturalamasin).
+     */
+    fun shouldKeepBridge(nowMs: Long, requestedUntilMs: Long, remoteViewers: Int, lastUseMs: Long): Boolean {
+      if (remoteViewers > 0) return true
+      if (nowMs < requestedUntilMs) return true
+      return lastUseMs > 0L && nowMs - lastUseMs < BRIDGE_IDLE_CLOSE_MS
+    }
 
     private val GIZLI_HEX_REGEX = Regex("^[0-9a-f]{64}$")
     private val SIX_DIGIT_CODE_REGEX = Regex("^\\d{6}$")

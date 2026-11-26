@@ -489,4 +489,37 @@ class ExampleRobolectricTest {
       server.release()
     }
   }
+
+  @Test
+  fun cloudBridge_opensOnlyWhenRequestedAndClosesWhenIdle() {
+    val keep = com.example.data.CloudBridgeClient.Companion::shouldKeepBridge
+    val t = 1_000_000L
+    // Istek yok, izleyici yok, hic kullanilmadi: kopru acilmaz.
+    assertFalse(keep(t, 0L, 0, 0L))
+    // Tahta "Site uzerinden ac" dedi: istek suresince acik.
+    assertTrue(keep(t, t + 90_000L, 0, t))
+    // Kopruden bagli tahta varken acik.
+    assertTrue(keep(t, 0L, 1, t))
+    // Tahta ayrildi: 60 sn daha acik, sonra kapanir.
+    assertTrue(keep(t + 59_000L, 0L, 0, t))
+    assertFalse(keep(t + 60_000L, 0L, 0, t))
+
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
+    try {
+      assertEquals(0, server.remoteViewerCount())
+      server.registerViewer(object : com.example.server.ViewerSession {
+        override val clientId: String = "yerel-tahta"
+        override suspend fun sendText(raw: String) = Unit
+      })
+      server.registerViewer(object : com.example.server.ViewerSession {
+        override val clientId: String = LanSignalingServer.REMOTE_CLIENT_PREFIX + "abc"
+        override suspend fun sendText(raw: String) = Unit
+      })
+      assertEquals(1, server.remoteViewerCount())
+      server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "abc")
+      assertEquals(0, server.remoteViewerCount())
+    } finally {
+      server.release()
+    }
+  }
 }

@@ -259,6 +259,9 @@ class LanSignalingServer(
     }
   }
 
+  /** Site koprusu uzerinden bagli izleyici (tahta) sayisi. */
+  fun remoteViewerCount(): Int = sessions.keys.count { it.startsWith(REMOTE_CLIENT_PREFIX) }
+
   fun unregisterAllRemoteViewers() {
     val remoteIds = sessions.keys.filter { it.startsWith(REMOTE_CLIENT_PREFIX) }
     for (id in remoteIds) {
