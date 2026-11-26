@@ -2025,6 +2025,30 @@ object WebViewerHtml {
         };
       }
 
+      // Ders modu: site (caqlayan.com.tr/baglan) tahtayi buraya "tam=1" ile yonlendirdiyse ust bar gizli baslar ve
+      // tahtaya ilk dokunusta tam ekrana gecilir (tarayicilar dokunmadan tam ekrana izin vermez). Sayfa yenilense de
+      // bu sekme icin hatirlanir. Adres cubugundan silinmeden once okunmali (buildWsUrl adresi temizler).
+      (function startLessonMode() {
+        if (window.EKRANCAST_WS_URL) return;
+        const LESSON_MODE_KEY = 'ekrancast_tam';
+        let lessonMode = /(?:^#|&)tam=1/.test(location.hash || '');
+        if (lessonMode) {
+          try { sessionStorage.setItem(LESSON_MODE_KEY, '1'); } catch (_) {}
+        } else {
+          try { lessonMode = sessionStorage.getItem(LESSON_MODE_KEY) === '1'; } catch (_) {}
+        }
+        if (!lessonMode) return;
+        topbarToggledAt = -1e9;
+        setTopbarHidden(true);
+        const enterFullscreen = () => {
+          if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
+          document.documentElement.requestFullscreen().catch(() => {});
+        };
+        enterFullscreen();
+        document.addEventListener('pointerdown', enterFullscreen, { capture: true, once: true });
+        document.addEventListener('keydown', enterFullscreen, { capture: true, once: true });
+      })();
+
       fitStageContainer();
       connectWebSocket();
     })();
