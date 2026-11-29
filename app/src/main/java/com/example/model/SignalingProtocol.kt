@@ -61,6 +61,9 @@ sealed interface WsProtocolMessage {
   data class StrokeErase(val id: String) : WsProtocolMessage
   data object StrokeUndo : WsProtocolMessage
   data object CanvasClear : WsProtocolMessage
+
+  /** Tabletteki yuzen sil dugmesi: tahta o an gosterdigi sayfayi temizler (Geri Al ile geri gelir). */
+  data object BoardClearRequest : WsProtocolMessage
   data class CanvasSnapshot(val strokes: List<AnnotationStroke>) : WsProtocolMessage
 
   // Remote Touch, Continuous Drag, Multi-Touch Pinch & System Navigation Messages
@@ -200,6 +203,9 @@ object SignalingProtocol {
       }
       WsProtocolMessage.CanvasClear -> {
         obj.put("type", "canvas_clear")
+      }
+      WsProtocolMessage.BoardClearRequest -> {
+        obj.put("type", "board_clear")
       }
       is WsProtocolMessage.CanvasSnapshot -> {
         obj.put("type", "canvas_snapshot")
@@ -388,6 +394,7 @@ object SignalingProtocol {
         "stroke_erase" -> WsProtocolMessage.StrokeErase(id = obj.getString("id"))
         "stroke_undo" -> WsProtocolMessage.StrokeUndo
         "canvas_clear" -> WsProtocolMessage.CanvasClear
+        "board_clear" -> WsProtocolMessage.BoardClearRequest
         "canvas_snapshot" -> {
           val arr = obj.optJSONArray("strokes") ?: JSONArray()
           val list = ArrayList<AnnotationStroke>(arr.length())

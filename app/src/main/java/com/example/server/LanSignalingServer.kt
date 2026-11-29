@@ -252,6 +252,11 @@ class LanSignalingServer(
     }
   }
 
+  /** Butun izleyicilere (tahtalara) sirali kuyruktan bir ileti yollar. */
+  fun broadcastMessage(message: WsProtocolMessage) {
+    broadcastEncoded(SignalingProtocol.encode(message))
+  }
+
   private fun broadcastEncoded(encoded: String, excludeClientId: String? = null) {
     for ((id, outbox) in sessions) {
       if (id == excludeClientId) continue

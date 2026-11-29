@@ -50,20 +50,26 @@ object WebViewerHtml {
       position: relative; width: 100vw; height: 100vh;
       display: flex; flex-direction: column;
     }
+    /* Baglanti bilgileri ve ayarlar: tablet goruntusunun sagindaki bosluga dikey panel olarak yerlesir. */
     header {
-      height: 50px; padding: 0 14px;
-      display: flex; align-items: center; justify-content: space-between;
+      position: fixed; right: 8px; top: 50%; transform: translateY(-50%);
+      width: 132px; max-height: calc(100vh - 16px);
+      padding: 10px 8px; border-radius: 14px;
+      display: flex; flex-direction: column; align-items: stretch; gap: 8px;
       background: var(--surface);
-      border-bottom: 1px solid var(--border);
+      border: 1px solid var(--border);
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
       backdrop-filter: blur(14px);
       z-index: 20;
-      flex-shrink: 0;
+      overflow-y: auto; overflow-x: hidden;
+      scrollbar-width: none;
     }
+    header::-webkit-scrollbar { display: none; }
     header.hidden-topbar {
       display: none !important;
     }
     #topbarRestoreBtn {
-      position: fixed; top: 8px; right: 12px;
+      position: fixed; top: 50%; right: 8px; transform: translateY(-50%);
       height: 32px; padding: 0 12px; border-radius: 999px;
       background: rgba(19, 26, 38, 0.78);
       border: 1px solid var(--primary);
@@ -85,8 +91,8 @@ object WebViewerHtml {
       background: rgba(0, 229, 255, 0.18);
     }
     .brand {
-      display: flex; align-items: center; gap: 10px;
-      font-weight: 700; font-size: 15px; letter-spacing: -0.02em;
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      font-weight: 700; font-size: 13px; letter-spacing: -0.02em;
     }
     .brand-icon {
       width: 26px; height: 26px; border-radius: 7px;
@@ -96,11 +102,17 @@ object WebViewerHtml {
       font-size: 13px;
     }
     .telemetry {
-      display: flex; align-items: center; gap: 6px; font-size: 11.5px;
+      display: flex; flex-direction: column; align-items: stretch; gap: 6px; font-size: 11px;
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      flex-wrap: nowrap;
-      overflow-x: auto;
-      scrollbar-width: none;
+    }
+    .telemetry .badge {
+      justify-content: center; text-align: center;
+      white-space: normal; line-height: 1.25;
+    }
+    .telemetry button.tool-btn {
+      width: 100%; height: auto; min-height: 32px; padding: 5px 6px;
+      justify-content: center; text-align: center;
+      white-space: normal; line-height: 1.2;
     }
     .telemetry::-webkit-scrollbar { display: none; }
     .badge {
@@ -227,7 +239,7 @@ object WebViewerHtml {
     }
 
     #qualityPanel {
-      position: fixed; top: 56px; right: 16px;
+      position: fixed; top: 12px; right: 152px;
       width: 310px; padding: 14px 16px;
       border-radius: 16px;
       background: rgba(19, 26, 38, 0.96);
@@ -277,6 +289,10 @@ object WebViewerHtml {
     }
     .toolbar::-webkit-scrollbar {
       display: none;
+    }
+    /* Varsayilan: tablet goruntusunun solundaki bosluga dikey yerlesir; surukleyince serbest kalir. */
+    .toolbar.docked-left {
+      left: 8px; top: 50%; bottom: auto; transform: translateY(-50%);
     }
     .toolbar.dragging {
       border-color: var(--primary);
@@ -458,15 +474,15 @@ object WebViewerHtml {
         <div id="touchStatusBadge" class="badge">🖱 Kontrol: Kapalı</div>
         <div id="rttBadge" class="badge">-- ms</div>
         <div id="resBadge" class="badge">WebRTC LAN</div>
-        <button class="tool-btn" id="btnAudioToggle" title="Tablet Video/Medya Sesini Tahtaya Aktar">🔇 Tablet Sesi: Kapalı</button>
+        <button class="tool-btn" id="btnAudioToggle" title="Tablet Video/Medya Sesini Tahtaya Aktar">🔇 Ses: Kapalı</button>
         <button class="tool-btn stop-live-btn" id="btnStopBroadcast" title="Tablet Ekran Yayınını Durdur">⏹ Yayını Durdur</button>
-        <button class="tool-btn" id="btnStreamQuality" title="Görüntü Aktarım & Hız Ayarları">⚙ Görüntü Ayarları</button>
+        <button class="tool-btn" id="btnStreamQuality" title="Görüntü Aktarım & Hız Ayarları">⚙ Görüntü</button>
         <button class="tool-btn" id="fullscreenBtn" title="Tam Ekran">⛶ Tam Ekran</button>
-        <button class="tool-btn nav-btn" id="btnHideTopbar" title="Üst Barı Gizle (Sadece Tablet Ekranı Görünsün)">▴ Üst Barı Gizle</button>
+        <button class="tool-btn nav-btn" id="btnHideTopbar" title="Paneli Gizle (Sadece Tablet Ekranı Görünsün)">▸ Paneli Gizle</button>
       </div>
     </header>
 
-    <button id="topbarRestoreBtn" title="Üst Barı Göster">▾ Üst Barı Göster</button>
+    <button id="topbarRestoreBtn" title="Paneli Göster">◂ Menü</button>
 
     <div id="qualityPanel">
       <div class="q-header">
@@ -529,7 +545,7 @@ object WebViewerHtml {
       <span>🛠 Araçları Göster</span>
     </button>
 
-    <div class="toolbar" id="mainToolbar">
+    <div class="toolbar vertical docked-left" id="mainToolbar">
       <div class="drag-handle" id="toolbarDragHandle" title="Paneli Taşı (Sağa/Sola Taşıyınca Dikey Olur)">⠿</div>
 
 <!--__INK_TOOLBAR__-->
@@ -658,7 +674,7 @@ object WebViewerHtml {
         const rect = mainToolbar.getBoundingClientRect();
         const w = rect.width || 120;
         const h = rect.height || 44;
-        const minTop = mainHeader.classList.contains('hidden-topbar') ? 6 : 54;
+        const minTop = 6;
         const clampedLeft = Math.max(6, Math.min(vw - w - 6, targetLeft));
         const clampedTop = Math.max(minTop, Math.min(vh - h - 6, targetTop));
 
@@ -679,6 +695,14 @@ object WebViewerHtml {
           e.stopPropagation();
           toolbarDragHandle.setPointerCapture(e.pointerId);
           const rect = mainToolbar.getBoundingClientRect();
+          if (mainToolbar.classList.contains('docked-left')) {
+            // Sol kenardan ayrilinca serbest konuma gecer; goruntu solda yer ayirmayi birakir.
+            mainToolbar.classList.remove('docked-left');
+            mainToolbar.style.transform = 'none';
+            mainToolbar.style.left = Math.round(rect.left) + 'px';
+            mainToolbar.style.top = Math.round(rect.top) + 'px';
+            mainToolbar.style.bottom = 'auto';
+          }
           dragging = true;
           offsetX = e.clientX - rect.left;
           offsetY = e.clientY - rect.top;
@@ -709,7 +733,7 @@ object WebViewerHtml {
         toolbarHiddenAt = performance.now();
         const pillW = toolbarRestoreBtn.offsetWidth || 150;
         const pillH = toolbarRestoreBtn.offsetHeight || 36;
-        const minTop = mainHeader.classList.contains('hidden-topbar') ? 6 : 54;
+        const minTop = 6;
         const left = Math.max(6, Math.min(window.innerWidth - pillW - 6, rect.left + (rect.width - pillW) / 2));
         const top = Math.max(minTop, Math.min(window.innerHeight - pillH - 6, rect.top + (rect.height - pillH) / 2));
         toolbarRestoreBtn.style.transform = 'none';
@@ -744,7 +768,7 @@ object WebViewerHtml {
           if (moved) {
             const pillW = toolbarRestoreBtn.offsetWidth || 150;
             const pillH = toolbarRestoreBtn.offsetHeight || 36;
-            const minTop = mainHeader.classList.contains('hidden-topbar') ? 6 : 54;
+            const minTop = 6;
             const left = Math.max(6, Math.min(window.innerWidth - pillW - 6, startLeft + dx));
             const top = Math.max(minTop, Math.min(window.innerHeight - pillH - 6, startTop + dy));
             toolbarRestoreBtn.style.transform = 'none';
@@ -819,6 +843,7 @@ object WebViewerHtml {
             const left = Math.max(6, Math.min(window.innerWidth - pillW - 6, startLeft + dx));
             const top = Math.max(6, Math.min(window.innerHeight - pillH - 6, startTop + dy));
             topbarRestoreBtn.style.right = 'auto';
+            topbarRestoreBtn.style.transform = 'none';
             topbarRestoreBtn.style.left = Math.round(left) + 'px';
             topbarRestoreBtn.style.top = Math.round(top) + 'px';
           }
@@ -927,9 +952,15 @@ object WebViewerHtml {
 
       function fitStageContainer() {
         const topbarHidden = mainHeader.classList.contains('hidden-topbar');
-        const margin = topbarHidden ? 0 : 12;
         videoContainer.classList.toggle('edge-to-edge', topbarHidden);
-        const padW = stageArea.clientWidth - margin;
+        // Solda kenetli kalem cubugu, sagda panel icin yer ayrilir; goruntu kalan alana ortalanir.
+        const toolbarDocked = mainToolbar.classList.contains('docked-left') && !mainToolbar.classList.contains('hidden-dock');
+        const reserveLeft = toolbarDocked ? Math.ceil(mainToolbar.getBoundingClientRect().width) + 16 : 0;
+        const reserveRight = topbarHidden ? 0 : Math.ceil(mainHeader.getBoundingClientRect().width) + 16;
+        stageArea.style.paddingLeft = reserveLeft + 'px';
+        stageArea.style.paddingRight = reserveRight + 'px';
+        const margin = topbarHidden && !toolbarDocked ? 0 : 8;
+        const padW = stageArea.clientWidth - reserveLeft - reserveRight - margin;
         const padH = stageArea.clientHeight - margin;
         if (padW <= 0 || padH <= 0) return;
 
@@ -1439,7 +1470,7 @@ object WebViewerHtml {
         }
         if (btnAudioToggle) {
           btnAudioToggle.classList.toggle('touch-active', isAudioStreamEnabled);
-          btnAudioToggle.textContent = isAudioStreamEnabled ? '🔊 Tablet Sesi: Açık' : '🔇 Tablet Sesi: Kapalı';
+          btnAudioToggle.textContent = isAudioStreamEnabled ? '🔊 Ses: Açık' : '🔇 Ses: Kapalı';
         }
         if (btnToolbarAudioToggle) {
           btnToolbarAudioToggle.classList.toggle('touch-active', isAudioStreamEnabled);
@@ -1809,6 +1840,7 @@ object WebViewerHtml {
           case 'stroke_erase':
           case 'canvas_clear':
           case 'ink_mirror':
+          case 'board_clear':
           case 'layer_clear': {
             ink.onMessage(msg);
             break;
@@ -2025,8 +2057,10 @@ object WebViewerHtml {
         };
       }
 
-      // Ders modu: site (caqlayan.com.tr/baglan) tahtayi buraya "tam=1" ile yonlendirdiyse ust bar gizli baslar ve
-      // tahtaya ilk dokunusta tam ekrana gecilir (tarayicilar dokunmadan tam ekrana izin vermez). Sayfa yenilense de
+      // Ders modu: site (caqlayan.com.tr/baglan) tahtayi buraya "tam=1" ile yonlendirdiyse tahtaya ilk dokunusta tam
+      // ekrana gecilir (tarayicilar dokunmadan tam ekrana izin vermez). Chrome dokunmatikte izni parmak kalkinca verir
+      // (pointerup/touchend), parmak inince (pointerdown) degil; bu yuzden kalkis olaylari dinlenir ve izinli ilk
+      // denemeden sonra birakilir (ogretmen tam ekrandan cikarsa sonraki dokunusta yeniden acilmaz). Sayfa yenilense de
       // bu sekme icin hatirlanir. Adres cubugundan silinmeden once okunmali (buildWsUrl adresi temizler).
       (function startLessonMode() {
         if (window.EKRANCAST_WS_URL) return;
@@ -2038,15 +2072,21 @@ object WebViewerHtml {
           try { lessonMode = sessionStorage.getItem(LESSON_MODE_KEY) === '1'; } catch (_) {}
         }
         if (!lessonMode) return;
-        topbarToggledAt = -1e9;
-        setTopbarHidden(true);
-        const enterFullscreen = () => {
-          if (document.fullscreenElement || !document.documentElement.requestFullscreen) return;
-          document.documentElement.requestFullscreen().catch(() => {});
+        const GESTURE_EVENTS = ['pointerup', 'touchend', 'click', 'keydown'];
+        const stopListening = () => {
+          GESTURE_EVENTS.forEach((type) => document.removeEventListener(type, enterFullscreen, true));
         };
-        enterFullscreen();
-        document.addEventListener('pointerdown', enterFullscreen, { capture: true, once: true });
-        document.addEventListener('keydown', enterFullscreen, { capture: true, once: true });
+        function enterFullscreen() {
+          if (document.fullscreenElement || !document.documentElement.requestFullscreen) {
+            stopListening();
+            return;
+          }
+          const activation = navigator.userActivation;
+          if (activation && !activation.isActive) return;
+          stopListening();
+          document.documentElement.requestFullscreen().catch(() => {});
+        }
+        GESTURE_EVENTS.forEach((type) => document.addEventListener(type, enterFullscreen, true));
       })();
 
       fitStageContainer();

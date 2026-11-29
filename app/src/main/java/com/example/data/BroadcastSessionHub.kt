@@ -136,6 +136,10 @@ object BroadcastSessionHub {
   private val _isFloatingButtonHidden = MutableStateFlow(false)
   val isFloatingButtonHidden: StateFlow<Boolean> = _isFloatingButtonHidden.asStateFlow()
 
+  /** Tablette yuzen sil dugmesi gizli mi? Her yayin basinda acik gelir. */
+  private val _isFloatingClearHidden = MutableStateFlow(false)
+  val isFloatingClearHidden: StateFlow<Boolean> = _isFloatingClearHidden.asStateFlow()
+
   private val _isTabletScreenOn = MutableStateFlow(true)
   val isTabletScreenOn: StateFlow<Boolean> = _isTabletScreenOn.asStateFlow()
 
@@ -197,6 +201,7 @@ object BroadcastSessionHub {
     }
     if (status == BroadcastStatus.READY || status == BroadcastStatus.STARTING) {
       _isFloatingButtonHidden.value = false
+      _isFloatingClearHidden.value = false
     }
     _broadcastState.update { current ->
       current.copy(
@@ -230,6 +235,22 @@ object BroadcastSessionHub {
     _isFloatingButtonHidden.value = hidden
     if (hidden && _brushSettings.value.isOverlayInteractiveDraw) {
       _brushSettings.update { it.copy(isOverlayInteractiveDraw = false) }
+    }
+  }
+
+  fun setFloatingClearHidden(hidden: Boolean) {
+    _isFloatingClearHidden.value = hidden
+  }
+
+  /**
+   * Yuzen sil dugmesi: bagli tahta varsa tahta o an gosterdigi sayfayi kendisi temizler (tahtadaki Geri Al geri
+   * getirir, temizlik tablete de doner); bagli tahta yoksa tabletteki ekran ustu cizgiler silinir.
+   */
+  fun requestBoardClear() {
+    if (_broadcastState.value.connectedViewers > 0) {
+      lanServer.broadcastMessage(WsProtocolMessage.BoardClearRequest)
+    } else {
+      syncEngine.clearAll()
     }
   }
 

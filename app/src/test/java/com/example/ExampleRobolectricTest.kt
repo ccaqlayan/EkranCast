@@ -522,4 +522,46 @@ class ExampleRobolectricTest {
       server.release()
     }
   }
+
+  @Test
+  fun floatingClear_requestsBoardClearOrClearsTabletAndResetsOnNewBroadcast() {
+    // Protokol
+    assertEquals("""{"type":"board_clear"}""", SignalingProtocol.encode(WsProtocolMessage.BoardClearRequest))
+    assertEquals(WsProtocolMessage.BoardClearRequest, SignalingProtocol.decode("""{"type":"board_clear"}"""))
+
+    // Bagli tahta yokken: tabletteki ekran ustu cizgiler silinir, tahta sayfalari kalir.
+    val engine = BroadcastSessionHub.syncEngine
+    engine.clearAll()
+    val p = listOf(NormalizedPoint(0.1f, 0.1f), NormalizedPoint(0.2f, 0.2f))
+    engine.setStroke(com.example.model.AnnotationStroke(id = "ekran-1", author = StrokeAuthor.TABLET, tool = DrawingTool.PEN, colorHex = "#DC2626", normalizedWidth = 0.004f, points = p))
+    engine.setStroke(com.example.model.AnnotationStroke(id = "sayfa-1", author = StrokeAuthor.BROWSER, tool = DrawingTool.PEN, colorHex = "#DC2626", normalizedWidth = 0.004f, points = p, layer = "p1"))
+    BroadcastSessionHub.updateConnectedViewers(0)
+    BroadcastSessionHub.requestBoardClear()
+    assertEquals(listOf("sayfa-1"), engine.strokes.value.map { it.id })
+
+    // Gizli durumu yeni yayinda sifirlanir.
+    BroadcastSessionHub.setFloatingClearHidden(true)
+    assertTrue(BroadcastSessionHub.isFloatingClearHidden.value)
+    BroadcastSessionHub.setStatus(BroadcastStatus.READY)
+    assertFalse(BroadcastSessionHub.isFloatingClearHidden.value)
+    engine.clearAll()
+  }
+
+  @Test
+  fun floatingClear_sendsBoardClearToConnectedBoards() {
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
+    val received = java.util.Collections.synchronizedList(mutableListOf<String>())
+    try {
+      server.registerViewer(object : com.example.server.ViewerSession {
+        override val clientId: String = "tahta-1"
+        override suspend fun sendText(raw: String) { received.add(raw) }
+      })
+      server.broadcastMessage(WsProtocolMessage.BoardClearRequest)
+      val end = System.currentTimeMillis() + 5000
+      while (received.toList().none { it.contains("board_clear") } && System.currentTimeMillis() < end) Thread.sleep(20)
+      assertTrue(received.toList().any { it.contains("\"board_clear\"") })
+    } finally {
+      server.release()
+    }
+  }
 }

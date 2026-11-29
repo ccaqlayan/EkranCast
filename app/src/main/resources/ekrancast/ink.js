@@ -89,7 +89,6 @@
     var pages = ['p1'];
     var pageIdx = 0;
     var mode = 'screen';          // screen | white | black
-    var clearArmedUntil = 0;
     var hoverEraser = null;
     var mirrorOn = false;         // tablet tahta cizgilerini kendi ekranina ciziyor mu (videoda var mi)
 
@@ -918,15 +917,17 @@
     }
     function restoreCleared(a) { applyAction([], a.remove); }
 
+    // Temizle tek dokunusta siler; "Geri Al" sayfadaki butun cizgileri tek adimda geri getirir.
     function requestClear() {
-      var now = performance.now();
-      if (now < clearArmedUntil) {
-        clearArmedUntil = 0;
-        doClearLayer(currentLayer(), true);
-      } else {
-        clearArmedUntil = now + 2500;
-        setTimeout(updateUi, 2600);
-      }
+      clearCurrentPage('Sayfa temizlendi. Geri Al ile geri getirebilirsiniz.');
+    }
+
+    function clearCurrentPage(toastText) {
+      var layer = currentLayer();
+      var had = false;
+      strokes.forEach(function (st) { if ((st.layer || '') === layer) had = true; });
+      doClearLayer(layer, true);
+      if (had && toastText) deps.showToast(toastText);
       updateUi();
     }
 
@@ -1085,10 +1086,17 @@
         case 'layer_clear': {
           var layer = msg.type === 'canvas_clear' ? '' : (msg.layer || '');
           var gone = [];
-          strokes.forEach(function (st) { if ((st.layer || '') === layer) gone.push(st.id); });
-          gone.forEach(function (id) { strokes.delete(id); liveSet.delete(id); });
+          strokes.forEach(function (st) { if ((st.layer || '') === layer) gone.push(st); });
+          gone.forEach(function (st) { strokes.delete(st.id); liveSet.delete(st.id); });
+          // Tabletten (ya da baska tahtadan) gelen temizlik de geri alinabilsin.
+          if (gone.length) pushHistory({ cleared: layer, add: [], remove: gone });
           baseDirty = true;
           kick();
+          return true;
+        }
+        case 'board_clear': {
+          // Tablet "yuzen sil" dugmesi: tahtada o an gorunen sayfa temizlenir (ekran ya da beyaz/kara tahta sayfasi).
+          clearCurrentPage('Tablet sayfayı temizledi. Geri Al ile geri getirebilirsiniz.');
           return true;
         }
       }
@@ -1398,9 +1406,7 @@
       if (redoBtn) redoBtn.classList.toggle('disabled', !redoStack.length);
       var clearBtn = document.getElementById('btnClear');
       if (clearBtn) {
-        var armed = performance.now() < clearArmedUntil;
-        clearBtn.classList.toggle('armed', armed);
-        setLabel(clearBtn, armed ? 'Emin misiniz?' : 'Temizle');
+        setLabel(clearBtn, 'Temizle');
       }
       var boardBtn = document.getElementById('inkBoardBtn');
       if (boardBtn) {

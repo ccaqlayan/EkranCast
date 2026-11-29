@@ -25,6 +25,7 @@ import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -58,6 +59,7 @@ private data class OverlayObservationState(
   val inForeground: Boolean,
   val a11yEnabled: Boolean,
   val isFloatingButtonHidden: Boolean,
+  val isFloatingClearHidden: Boolean,
 )
 
 class SystemOverlayManager(
@@ -93,6 +95,14 @@ class SystemOverlayManager(
 
   private var bubbleContainer: FloatingPaletteView? = null
   private var bubbleLayoutParams: WindowManager.LayoutParams? = null
+
+  /** Tabletteki yuzen sil dugmesi (tek dokunusta tahtada gorunen sayfayi temizler). */
+  private var clearButtonView: FloatingClearButtonView? = null
+  private var clearButtonParams: WindowManager.LayoutParams? = null
+
+  /** Son konumlar: uygulamaya girip cikinca dugmeler yerinde kalir; yeni yayinda sol uste doner. */
+  private var lastBubblePos: Pair<Int, Int>? = null
+  private var lastClearPos: Pair<Int, Int>? = null
 
   private var dismissTargetView: DismissTargetOverlayView? = null
   private var dismissTargetLayoutParams: WindowManager.LayoutParams? = null
@@ -142,12 +152,14 @@ class SystemOverlayManager(
         BroadcastSessionHub.isAppInForeground,
         BroadcastSessionHub.isAccessibilityEnabled,
         BroadcastSessionHub.isFloatingButtonHidden,
-      ) { status, inForeground, a11yEnabled, buttonHidden ->
+        BroadcastSessionHub.isFloatingClearHidden,
+      ) { status, inForeground, a11yEnabled, buttonHidden, clearHidden ->
         OverlayObservationState(
           status = status,
           inForeground = inForeground,
           a11yEnabled = a11yEnabled,
           isFloatingButtonHidden = buttonHidden,
+          isFloatingClearHidden = clearHidden,
         )
       }
         .distinctUntilChanged()
@@ -168,6 +180,9 @@ class SystemOverlayManager(
 
           if (transitionedToLive) {
             overlayAllowed = true
+            // Her yeni yayinda kalem ve sil dugmeleri sol ustten baslar.
+            lastBubblePos = null
+            lastClearPos = null
           }
 
           if (state.inForeground) {
@@ -208,6 +223,12 @@ class SystemOverlayManager(
         bubbleContainer?.bindAudioEnabled(audioEnabled)
       }
     }
+
+    mainScope.launch {
+      BroadcastSessionHub.isFloatingClearHidden.collect { hidden ->
+        bubbleContainer?.bindFloatingClearHidden(hidden)
+      }
+    }
   }
 
   private fun evaluateAndSyncOverlayOnMainThread() {
@@ -243,6 +264,7 @@ class SystemOverlayManager(
       attachOverlayWindowsIfNeeded()
       val shouldShowButton = !BroadcastSessionHub.isFloatingButtonHidden.value
       syncBubbleWindowVisibilityOnMainThread(shouldShowBubble = shouldShowButton)
+      syncClearButtonWindowOnMainThread(shouldShow = !BroadcastSessionHub.isFloatingClearHidden.value)
     } else {
       detachInteractiveOverlayWindowsOnMainThread()
     }
@@ -548,8 +570,9 @@ class SystemOverlayManager(
       PixelFormat.TRANSLUCENT,
     ).apply {
       gravity = Gravity.TOP or Gravity.START
-      x = dp(12)
-      y = (screenH * 0.20f).roundToInt()
+      val saved = lastBubblePos
+      x = saved?.first ?: dp(DEFAULT_BUTTON_MARGIN_DP)
+      y = saved?.second ?: dp(DEFAULT_BUTTON_TOP_DP)
       alpha = 1.0f
     }
   }
@@ -572,48 +595,7 @@ class SystemOverlayManager(
       onDragDelta = { dx, dy ->
         val view = bubbleContainer
         if (isAttached && overlayAllowed && view != null) {
-          val (maxW, maxH) = queryFullDisplayBounds()
-          val vw = view.width.coerceAtLeast(dp(48)).coerceAtMost(maxW - dp(12))
-          val vh = view.height.coerceAtLeast(dp(48)).coerceAtMost(maxH - dp(24))
-
-          dragUnmagnetizedX = (dragUnmagnetizedX + dx).coerceIn(
-            dp(4),
-            (maxW - vw - dp(4)).coerceAtLeast(dp(4)),
-          )
-          dragUnmagnetizedY = (dragUnmagnetizedY + dy).coerceIn(
-            dp(12),
-            (maxH - vh - dp(8)).coerceAtLeast(dp(12)),
-          )
-
-          val btnCenterX = dragUnmagnetizedX + vw / 2f
-          val btnCenterY = dragUnmagnetizedY + vh / 2f
-          val (targetCenterX, targetCenterY) = computeDismissTargetCircleCenter(maxW, maxH)
-          val distPx = hypot(
-            (btnCenterX - targetCenterX).toDouble(),
-            (btnCenterY - targetCenterY).toDouble(),
-          ).toFloat()
-          val magnetRadiusPx = dp(DISMISS_MAGNET_THRESHOLD_DP).toFloat()
-
-          if (distPx < magnetRadiusPx) {
-            if (!isMagnetizedToDismiss) {
-              isMagnetizedToDismiss = true
-              dismissTargetView?.setHighlighted(true)
-              triggerMagnetHapticFeedback(view)
-            }
-            val magnetTargetX = (targetCenterX - vw / 2f).roundToInt()
-            val magnetTargetY = (targetCenterY - vh / 2f).roundToInt()
-            bubbleParams.x = (dragUnmagnetizedX + (magnetTargetX - dragUnmagnetizedX) * 0.80f).roundToInt()
-            bubbleParams.y = (dragUnmagnetizedY + (magnetTargetY - dragUnmagnetizedY) * 0.80f).roundToInt()
-          } else {
-            if (isMagnetizedToDismiss) {
-              isMagnetizedToDismiss = false
-              dismissTargetView?.setHighlighted(false)
-            }
-            bubbleParams.x = dragUnmagnetizedX
-            bubbleParams.y = dragUnmagnetizedY
-          }
-
-          updateViewLayoutSafely(activeWindowManager, view, bubbleParams)
+          applyMagneticDrag(view, bubbleParams, dx, dy)
         }
       },
       onDragFinished = { dropRawX, dropRawY ->
@@ -642,6 +624,7 @@ class SystemOverlayManager(
             }
             bubbleParams.y = dragUnmagnetizedY.coerceIn(dp(16), (maxH - newH - dp(12)).coerceAtLeast(dp(16)))
             updateViewLayoutSafely(activeWindowManager, view, bubbleParams)
+            lastBubblePos = bubbleParams.x to bubbleParams.y
           }
         } else {
           isMagnetizedToDismiss = false
@@ -667,7 +650,152 @@ class SystemOverlayManager(
       setDockVertical(true)
       bindSettings(currentSettings)
       bindAudioEnabled(BroadcastSessionHub.isAudioStreamEnabled.value)
+      bindFloatingClearHidden(BroadcastSessionHub.isFloatingClearHidden.value)
     }
+  }
+
+  /**
+   * Surukleme sirasinda dugmeyi tasir; alt ortadaki cop hedefine yaklasinca miknatisla oraya ceker.
+   * Kalem dugmesi ve sil dugmesi ortak kullanir (dragUnmagnetizedX/Y surukleme basinda ayarlanir).
+   */
+  private fun applyMagneticDrag(view: View, params: WindowManager.LayoutParams, dx: Int, dy: Int) {
+    val (maxW, maxH) = queryFullDisplayBounds()
+    val vw = view.width.coerceAtLeast(dp(48)).coerceAtMost(maxW - dp(12))
+    val vh = view.height.coerceAtLeast(dp(48)).coerceAtMost(maxH - dp(24))
+
+    dragUnmagnetizedX = (dragUnmagnetizedX + dx).coerceIn(
+      dp(4),
+      (maxW - vw - dp(4)).coerceAtLeast(dp(4)),
+    )
+    dragUnmagnetizedY = (dragUnmagnetizedY + dy).coerceIn(
+      dp(12),
+      (maxH - vh - dp(8)).coerceAtLeast(dp(12)),
+    )
+
+    val btnCenterX = dragUnmagnetizedX + vw / 2f
+    val btnCenterY = dragUnmagnetizedY + vh / 2f
+    val (targetCenterX, targetCenterY) = computeDismissTargetCircleCenter(maxW, maxH)
+    val distPx = hypot(
+      (btnCenterX - targetCenterX).toDouble(),
+      (btnCenterY - targetCenterY).toDouble(),
+    ).toFloat()
+    val magnetRadiusPx = dp(DISMISS_MAGNET_THRESHOLD_DP).toFloat()
+
+    if (distPx < magnetRadiusPx) {
+      if (!isMagnetizedToDismiss) {
+        isMagnetizedToDismiss = true
+        dismissTargetView?.setHighlighted(true)
+        triggerMagnetHapticFeedback(view)
+      }
+      val magnetTargetX = (targetCenterX - vw / 2f).roundToInt()
+      val magnetTargetY = (targetCenterY - vh / 2f).roundToInt()
+      params.x = (dragUnmagnetizedX + (magnetTargetX - dragUnmagnetizedX) * 0.80f).roundToInt()
+      params.y = (dragUnmagnetizedY + (magnetTargetY - dragUnmagnetizedY) * 0.80f).roundToInt()
+    } else {
+      if (isMagnetizedToDismiss) {
+        isMagnetizedToDismiss = false
+        dismissTargetView?.setHighlighted(false)
+      }
+      params.x = dragUnmagnetizedX
+      params.y = dragUnmagnetizedY
+    }
+
+    updateViewLayoutSafely(activeWindowManager, view, params)
+  }
+
+  /** Yuzen sil dugmesini gosterir ya da kaldirir (kalem dugmesiyle ayni kosulda: yayinda ve uygulama arkadayken). */
+  private fun syncClearButtonWindowOnMainThread(shouldShow: Boolean) {
+    if (!isAttached || !overlayAllowed || BroadcastSessionHub.broadcastState.value.status != BroadcastStatus.LIVE) {
+      return
+    }
+    if (!shouldShow) {
+      detachClearButtonWindowOnMainThread()
+      return
+    }
+    if (clearButtonView != null) return
+    val params = WindowManager.LayoutParams(
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      WindowManager.LayoutParams.WRAP_CONTENT,
+      activeOverlayType,
+      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+      PixelFormat.TRANSLUCENT,
+    ).apply {
+      gravity = Gravity.TOP or Gravity.START
+      val saved = lastClearPos
+      // Varsayilan: kalem dugmesinin hemen sagi, ayni satir.
+      x = saved?.first ?: (dp(DEFAULT_BUTTON_MARGIN_DP) + dp(FLOATING_BUTTON_SIZE_DP) + dp(12))
+      y = saved?.second ?: dp(DEFAULT_BUTTON_TOP_DP)
+      alpha = 1.0f
+    }
+    val view = FloatingClearButtonView(
+      context = activeHostContext,
+      sizePx = dp(FLOATING_BUTTON_SIZE_DP),
+      onTap = { button ->
+        BroadcastSessionHub.requestBoardClear()
+        triggerMagnetHapticFeedback(button)
+        button.pulse()
+      },
+      onDragStarted = {
+        if (isAttached && overlayAllowed) {
+          dragUnmagnetizedX = params.x
+          dragUnmagnetizedY = params.y
+          isMagnetizedToDismiss = false
+          showDismissTargetWindowOnMainThread()
+        }
+      },
+      onDragDelta = { dx, dy ->
+        val v = clearButtonView
+        if (isAttached && overlayAllowed && v != null) {
+          applyMagneticDrag(v, params, dx, dy)
+        }
+      },
+      onDragFinished = {
+        val v = clearButtonView
+        val droppedInTarget = isMagnetizedToDismiss
+        isMagnetizedToDismiss = false
+        hideDismissTargetWindowOnMainThread(animate = true)
+        if (v != null && droppedInTarget) {
+          dismissClearButtonByDragOnMainThread(v)
+        } else if (v != null) {
+          lastClearPos = params.x to params.y
+        }
+      },
+    )
+    if (addTrackedWindow(activeWindowManager, view, params)) {
+      clearButtonView = view
+      clearButtonParams = params
+    }
+  }
+
+  /** Sil dugmesi cop hedefine birakildi: yalnizca gizlenir, hicbir sey silinmez. */
+  private fun dismissClearButtonByDragOnMainThread(view: FloatingClearButtonView) {
+    runCatching { view.animate().cancel() }
+    view.animate()
+      .scaleX(0.2f)
+      .scaleY(0.2f)
+      .alpha(0f)
+      .setDuration(140L)
+      .withEndAction {
+        detachClearButtonWindowOnMainThread()
+        lastClearPos = null
+        BroadcastSessionHub.setFloatingClearHidden(true)
+        Toast.makeText(
+          baseContext.applicationContext,
+          baseContext.getString(R.string.toast_floating_clear_hidden),
+          Toast.LENGTH_SHORT,
+        ).show()
+      }
+      .start()
+  }
+
+  private fun detachClearButtonWindowOnMainThread() {
+    val view = clearButtonView ?: return
+    clearButtonView = null
+    clearButtonParams = null
+    runCatching { view.animate().cancel() }
+    removeSingleTrackedViewOnMainThread(view)
   }
 
   private fun computeDismissTargetCircleCenter(screenW: Int, screenH: Int): Pair<Float, Float> {
@@ -985,11 +1113,14 @@ class SystemOverlayManager(
     isMagnetizedToDismiss = false
     inkCanvasView?.let { removeSingleTrackedViewOnMainThread(it) }
     bubbleContainer?.let { removeSingleTrackedViewOnMainThread(it) }
+    clearButtonView?.let { removeSingleTrackedViewOnMainThread(it) }
     dismissTargetView?.let { removeSingleTrackedViewOnMainThread(it) }
     inkCanvasView = null
     inkLayoutParams = null
     bubbleContainer = null
     bubbleLayoutParams = null
+    clearButtonView = null
+    clearButtonParams = null
     dismissTargetView = null
     dismissTargetLayoutParams = null
   }
@@ -1003,6 +1134,8 @@ class SystemOverlayManager(
     inkLayoutParams = null
     bubbleContainer = null
     bubbleLayoutParams = null
+    clearButtonView = null
+    clearButtonParams = null
     dismissTargetView = null
     dismissTargetLayoutParams = null
     keepScreenOnView = null
@@ -1212,6 +1345,10 @@ class SystemOverlayManager(
   companion object {
     private const val TAG = "SystemOverlayManager"
     private const val DISMISS_MAGNET_THRESHOLD_DP = 96
+    /** Kalem ve sil dugmeleri sol ustte baslar (durum cubugunun altinda). */
+    private const val DEFAULT_BUTTON_MARGIN_DP = 12
+    private const val DEFAULT_BUTTON_TOP_DP = 40
+    private const val FLOATING_BUTTON_SIZE_DP = 52
     private const val DISMISS_TARGET_CIRCLE_SIZE_DP = 58
     private const val DISMISS_TARGET_WINDOW_WIDTH_DP = 104
     private const val DISMISS_TARGET_WINDOW_HEIGHT_DP = 104
@@ -1619,6 +1756,10 @@ private object PaletteIcons {
     "M14.5 12a2.5 2.5 0 1 1-5 0a2.5 2.5 0 1 1 5 0 M12 3v3 M12 18v3 M3 12h3 M18 12h3 M5.6 5.6l2.1 2.1 M16.3 16.3l2.1 2.1 M18.4 5.6l-2.1 2.1 M7.7 16.3l-2.1 2.1"
   const val UNDO = "M8 6L4 10l4 4 M4 10h10a5.5 5.5 0 0 1 0 11h-3"
   const val TRASH = "M4 7h16 M10 7V4h4v3 M6 7l1 13h10l1-13 M10 11v5 M14 11v5"
+
+  /** Yuzen sil dugmesini ac/kapat: daire icinde cop kutusu. */
+  const val FLOATING_TRASH =
+    "M21.5 12a9.5 9.5 0 1 1-19 0a9.5 9.5 0 1 1 19 0 M8 9h8 M10.6 9V7.6h2.8V9 M9.2 9l.6 7.6h4.4l.6-7.6"
   const val COLLAPSE = "M7 7l10 10 M17 7L7 17"
   const val GRIP =
     "M10 6a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 6a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M10 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 12a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M10 18a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0 M16.6 18a1.3 1.3 0 1 1-2.6 0a1.3 1.3 0 1 1 2.6 0"
@@ -1646,6 +1787,7 @@ private object PaletteColors {
   val EMERALD = Color.rgb(5, 150, 105)
   val AMBER = Color.rgb(245, 158, 11)
   val DANGER = Color.rgb(248, 113, 113)
+  val DANGER_SOFT = Color.rgb(190, 50, 60)
   val DIVIDER = Color.argb(38, 255, 255, 255)
 }
 
@@ -1735,6 +1877,100 @@ private class PaletteIconButton(context: Context) : View(context) {
   }
 }
 
+/**
+ * Tabletteki yuzen sil dugmesi: kirmizi cop kutusu simgeli yuvarlak dugme. Kisa dokunus temizler (onTap),
+ * surukleme serbest konum verir; alt ortadaki cop hedefine birakilinca yonetici dugmeyi gizler.
+ */
+private class FloatingClearButtonView(
+  context: Context,
+  private val sizePx: Int,
+  private val onTap: (FloatingClearButtonView) -> Unit,
+  private val onDragStarted: () -> Unit,
+  private val onDragDelta: (dx: Int, dy: Int) -> Unit,
+  private val onDragFinished: () -> Unit,
+) : FrameLayout(context) {
+  private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+  private val button = PaletteIconButton(context).apply {
+    circle = true
+    iconSizeDp = 24f
+    iconData = PaletteIcons.TRASH
+    iconColor = PaletteColors.DANGER
+    fillColor = PaletteColors.SURFACE
+    ringColor = Color.argb(150, 248, 113, 113)
+    contentDescription = "Tahtayı temizle"
+  }
+
+  init {
+    addView(button, LayoutParams(sizePx, sizePx))
+    var downRawX = 0f
+    var downRawY = 0f
+    var lastRawX = 0f
+    var lastRawY = 0f
+    var dragging = false
+    button.setOnTouchListener { _, ev ->
+      when (ev.actionMasked) {
+        MotionEvent.ACTION_DOWN -> {
+          downRawX = ev.rawX; downRawY = ev.rawY
+          lastRawX = ev.rawX; lastRawY = ev.rawY
+          dragging = false
+          button.isPressed = true
+          true
+        }
+        MotionEvent.ACTION_MOVE -> {
+          if (!dragging && (abs(ev.rawX - downRawX) > touchSlop || abs(ev.rawY - downRawY) > touchSlop)) {
+            dragging = true
+            button.isPressed = false
+            onDragStarted()
+          }
+          if (dragging) {
+            val dx = (ev.rawX - lastRawX).roundToInt()
+            val dy = (ev.rawY - lastRawY).roundToInt()
+            if (dx != 0 || dy != 0) {
+              lastRawX = ev.rawX; lastRawY = ev.rawY
+              onDragDelta(dx, dy)
+            }
+          }
+          true
+        }
+        MotionEvent.ACTION_UP -> {
+          button.isPressed = false
+          if (dragging) {
+            dragging = false
+            onDragFinished()
+          } else {
+            onTap(this)
+          }
+          true
+        }
+        MotionEvent.ACTION_CANCEL -> {
+          button.isPressed = false
+          if (dragging) {
+            dragging = false
+            onDragFinished()
+          }
+          true
+        }
+        else -> false
+      }
+    }
+  }
+
+  /** Temizlendigini belli eden kisa buyume-kuculme. */
+  fun pulse() {
+    button.animate().cancel()
+    button.scaleX = 1f
+    button.scaleY = 1f
+    button.animate()
+      .scaleX(1.22f)
+      .scaleY(1.22f)
+      .setDuration(90L)
+      .withEndAction {
+        button.animate().scaleX(1f).scaleY(1f).setDuration(130L).start()
+      }
+      .start()
+  }
+}
+
 private class FloatingPaletteView(
   context: Context,
   private val onDragStarted: () -> Unit = {},
@@ -1768,7 +2004,9 @@ private class FloatingPaletteView(
   private val divider3: View
   private val undoBtn: PaletteIconButton
   private val clearBtn: PaletteIconButton
+  private val floatingClearToggleBtn: PaletteIconButton
   private val closeBtn: PaletteIconButton
+  private var isFloatingClearHidden = false
 
   private val swatchHitBoxes = mutableListOf<View>()
   private val swatchViews = mutableListOf<Pair<String, View>>()
@@ -1873,6 +2111,9 @@ private class FloatingPaletteView(
     clearBtn = createDockIconButton(PaletteIcons.TRASH, "Tüm çizimleri sil") {
       BroadcastSessionHub.syncEngine.clearAll()
     }
+    floatingClearToggleBtn = createDockIconButton(PaletteIcons.FLOATING_TRASH, "Yüzen sil düğmesini aç/kapat") {
+      BroadcastSessionHub.setFloatingClearHidden(!isFloatingClearHidden)
+    }
     closeBtn = createDockIconButton(PaletteIcons.COLLAPSE, "Paleti küçült") {
       isExpanded = false
       refreshVisibilityAndStyles()
@@ -1893,6 +2134,7 @@ private class FloatingPaletteView(
     expandedDock.addView(divider3)
     expandedDock.addView(undoBtn)
     expandedDock.addView(clearBtn)
+    expandedDock.addView(floatingClearToggleBtn)
     expandedDock.addView(closeBtn)
 
     addView(expandedDock, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
@@ -1964,6 +2206,7 @@ private class FloatingPaletteView(
       thicknessButton,
       undoBtn,
       clearBtn,
+      floatingClearToggleBtn,
       closeBtn,
     )
     for (btn in buttons) {
@@ -1991,6 +2234,11 @@ private class FloatingPaletteView(
 
   fun bindAudioEnabled(enabled: Boolean) {
     isAudioEnabled = enabled
+    refreshVisibilityAndStyles()
+  }
+
+  fun bindFloatingClearHidden(hidden: Boolean) {
+    isFloatingClearHidden = hidden
     refreshVisibilityAndStyles()
   }
 
@@ -2030,6 +2278,10 @@ private class FloatingPaletteView(
     }
 
     clearBtn.iconColor = PaletteColors.DANGER
+    // Yuzen sil dugmesi aciksa vurgulu.
+    styleButton(floatingClearToggleBtn, PaletteIcons.FLOATING_TRASH, !isFloatingClearHidden, PaletteColors.DANGER_SOFT)
+    floatingClearToggleBtn.contentDescription =
+      if (isFloatingClearHidden) "Yüzen sil düğmesini aç" else "Yüzen sil düğmesini kapat"
 
     for ((hex, circle) in swatchViews) {
       val selected = currentSettings.selectedColorHex.equals(hex, ignoreCase = true)

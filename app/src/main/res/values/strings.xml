@@ -127,6 +127,7 @@
     <string name="toast_audio_stream_enabled">Ses aktarımı açıldı (Tablet sessize alındı)</string>
     <string name="toast_audio_stream_disabled">Ses aktarımı kapatıldı (Tablet sesi geri yüklendi)</string>
     <string name="overlay_hide_target_label">Gizle</string>
+    <string name="toast_floating_clear_hidden">Sil düğmesi gizlendi. Kalem paletinden yeniden açabilirsiniz.</string>
     <string name="toast_floating_button_hidden">Kalem düğmesi gizlendi ve ekrandaki çizimler silindi. Bildirimden yeniden açabilirsiniz.</string>
     <string name="notif_action_show_floating_button">Kalem düğmesini göster</string>
     <string name="label_floating_pen_button">Yüzen kalem düğmesi</string>
