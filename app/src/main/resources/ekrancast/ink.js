@@ -22,8 +22,10 @@
   var TOUCH_FILTER_MIN_CUTOFF = 5.0;
   var TOUCH_FILTER_BETA = 0.12;
   /** Cizgi ucunun tahmin edilen konuma uzatilabilecegi en buyuk uzaklik (px) ve tahminin gecerlilik suresi (ms). */
-  var PREDICT_MAX_PX = 28;
+  var PREDICT_MAX_PX = 16;
   var PREDICT_MAX_AGE_MS = 34;
+  /** Tahmin yonu ile son hareket yonu arasindaki en buyuk aci (cos 0.8 ~ 37 derece). */
+  var PREDICT_MIN_COS = 0.8;
   var NET_FLUSH_MS = 40;
   var ERASE_FLUSH_MS = 120;
   var PALM_CONTACT_PX = 120;
@@ -541,6 +543,9 @@
      * oraya uzatilir; bir sonraki karede gercek nokta gelir. Ekrana cikis gecikmesini (1-2 kare) gozden gizler.
      */
     function notePrediction(c, e) {
+      // Yalnizca dokunmatik (akilli tahta): fare ve kalem zaten gecikmesiz; tahmin onlarda cizgiyi imlecin
+      // onune tasiyor ve donuslerde yanlis yone sapiyordu.
+      if (c.pointerType !== 'touch') { c.pred = null; return; }
       var preds = e.getPredictedEvents ? e.getPredictedEvents() : null;
       if (!preds || !preds.length) { c.pred = null; return; }
       var last = preds[preds.length - 1];
@@ -548,6 +553,10 @@
       var tip = c.tip || pp;
       var dx = pp.x - tip.x, dy = pp.y - tip.y;
       var dist = Math.hypot(dx, dy);
+      // Tahmin, son hareketin yonunden sapiyorsa (donus, durma) kullanilmaz: cizgi yana tasmasin.
+      var mx = tip.x - c.lx, my = tip.y - c.ly;
+      var mlen = Math.hypot(mx, my);
+      if (dist > 0.5 && (mlen < 0.5 || (dx * mx + dy * my) / (dist * mlen) < PREDICT_MIN_COS)) { c.pred = null; return; }
       if (dist > PREDICT_MAX_PX) {
         pp = { x: tip.x + dx * PREDICT_MAX_PX / dist, y: tip.y + dy * PREDICT_MAX_PX / dist };
       }
