@@ -2089,6 +2089,12 @@ object WebViewerHtml {
         GESTURE_EVENTS.forEach((type) => document.addEventListener(type, enterFullscreen, true));
       })();
 
+      // Sagdaki panel (baglanti bilgileri ve ayarlar) gizli baslar; kenardaki "Menu" dugmesiyle acilir.
+      // Cift dokunus korumasi ilk "Menu" dokunusunu engellemesin diye sayac sifirlanir.
+      topbarToggledAt = -1e9;
+      setTopbarHidden(true);
+      topbarToggledAt = -1e9;
+
       fitStageContainer();
       connectWebSocket();
     })();
