@@ -365,6 +365,24 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun captureSurfaceKeepsScreenAspectSoVideoHasNoSideBars() {
+    // Tab S9+ (2800x1752) ve S23 Ultra (3088x1440): yakalama yuzeyi ekranla ayni oranda kalmali; eskiden
+    // 16'ya yuvarlama 1440x896 veriyordu ve videoda ~4 px siyah serit olusup tahtadaki cizgiler kayiyordu.
+    for ((w, h) in listOf(2800 to 1752, 1752 to 2800, 3088 to 1440, 1920 to 1200, 1280 to 800)) {
+      val (cw, ch) = com.example.service.computeAspectExactCaptureSize(w, h)
+      assertTrue("$w x $h -> $cw x $ch cift olmali", cw % 2 == 0 && ch % 2 == 0)
+      assertTrue("$w x $h -> $cw x $ch uzun kenar en cok 1440", maxOf(cw, ch) <= 1440)
+      val screenAspect = w.toDouble() / h
+      val captureAspect = cw.toDouble() / ch
+      // Oran farki yariya kadar 1 px'lik seridin altinda kalmali.
+      val barPx = if (captureAspect > screenAspect) (cw - ch * screenAspect) / 2 else (ch - cw / screenAspect) / 2
+      assertTrue("$w x $h -> $cw x $ch serit $barPx px", barPx < 1.0)
+    }
+    // 2800x1752 * (1440/2800) = 1440 x 901.03 -> en yakin cift: 902 (oran farki 1 px'in altinda).
+    assertEquals(1440 to 902, com.example.service.computeAspectExactCaptureSize(2800, 1752))
+  }
+
+  @Test
   fun `orientation crop preserves aspect ratio without stretching on portrait-to-landscape and landscape-to-portrait`() {
     // Same orientation within 2% tolerance -> not mismatched
     assertTrue(!com.example.service.isAspectRatioMismatched(496, 1072, 656, 1440))
@@ -452,6 +470,13 @@ class ExampleUnitTest {
 
   @Test
   fun floatingButtonHiddenState_disablesInteractiveDrawAndResetsOnNewOrStoppedBroadcast() {
+    // Varsayilan: yuzen kalem dugmesi kapali (ayardan acilir).
+    BroadcastSessionHub.setFloatingPenPreference(true)
+    BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.READY)
+    assertEquals(true, BroadcastSessionHub.isFloatingButtonHidden.value)
+    // Ayardan acildiysa her yayinda acik gelir.
+    BroadcastSessionHub.setFloatingPenPreference(false)
+    BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.STARTING)
     BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.LIVE)
     assertEquals(false, BroadcastSessionHub.isFloatingButtonHidden.value)
 
@@ -468,11 +493,13 @@ class ExampleUnitTest {
     BroadcastSessionHub.setFloatingButtonHidden(false)
     assertEquals(false, BroadcastSessionHub.isFloatingButtonHidden.value)
 
-    // Hide again, then stop broadcast (READY) -> must reset to visible for next session
+    // Yayinda gizlendi, yayin bitti (READY) -> ayardaki tercihe (acik) doner
     BroadcastSessionHub.setFloatingButtonHidden(true)
     assertEquals(true, BroadcastSessionHub.isFloatingButtonHidden.value)
     BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.READY)
     assertEquals(false, BroadcastSessionHub.isFloatingButtonHidden.value)
+    BroadcastSessionHub.setFloatingPenPreference(true)
+    BroadcastSessionHub.setStatus(com.example.model.BroadcastStatus.READY)
   }
 
   @Test

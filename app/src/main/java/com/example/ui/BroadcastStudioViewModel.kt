@@ -83,6 +83,12 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   }
 
   init {
+    // Yuzen kalem dugmesi ayari kalicidir; varsayilan kapali (tablette yalnizca yuzen sil dugmesi gelir).
+    val penHidden = prefs.getBoolean(KEY_FLOATING_PEN_HIDDEN, true)
+    BroadcastSessionHub.setFloatingPenPreference(penHidden)
+    if (BroadcastSessionHub.broadcastState.value.status != com.example.model.BroadcastStatus.LIVE) {
+      BroadcastSessionHub.setFloatingButtonHidden(penHidden)
+    }
     refreshOverlayPermission()
     BroadcastSessionHub.ensureLanServerStartedAsync()
     runCatching {
@@ -139,7 +145,10 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     BroadcastSessionHub.setAudioStreamEnabled(enabled)
   }
 
+  /** Ayarlar > Yuzen kalem dugmesi: secim kaydedilir ve her yayinda gecerli olur. */
   fun setFloatingButtonHidden(hidden: Boolean) {
+    prefs.edit().putBoolean(KEY_FLOATING_PEN_HIDDEN, hidden).apply()
+    BroadcastSessionHub.setFloatingPenPreference(hidden)
     BroadcastSessionHub.setFloatingButtonHidden(hidden)
   }
 
@@ -557,5 +566,6 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   companion object {
     private const val PREFS_NAME = "ekrancast_studio_prefs"
     private const val KEY_BATTERY_OPT_PROMPT_SHOWN = "battery_opt_prompt_shown"
+    private const val KEY_FLOATING_PEN_HIDDEN = "floating_pen_hidden"
   }
 }

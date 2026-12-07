@@ -133,8 +133,20 @@ object BroadcastSessionHub {
   private val _isAudioStreamEnabled = MutableStateFlow(false)
   val isAudioStreamEnabled: StateFlow<Boolean> = _isAudioStreamEnabled.asStateFlow()
 
-  private val _isFloatingButtonHidden = MutableStateFlow(false)
+  /**
+   * Yuzen kalem dugmesi ayari (Ayarlar > Yuzen kalem dugmesi). Varsayilan kapali: tablette sol ustte yalnizca
+   * yuzen sil dugmesi gelir. Her yayin basinda gorunurluk bu ayara doner.
+   */
+  @Volatile
+  private var floatingPenPreferredHidden = true
+
+  private val _isFloatingButtonHidden = MutableStateFlow(true)
   val isFloatingButtonHidden: StateFlow<Boolean> = _isFloatingButtonHidden.asStateFlow()
+
+  /** Ayardan gelen tercih: yalnizca varsayilani degistirir (yayinda o anki gorunurluk ayrica ayarlanir). */
+  fun setFloatingPenPreference(hidden: Boolean) {
+    floatingPenPreferredHidden = hidden
+  }
 
   /** Tablette yuzen sil dugmesi gizli mi? Her yayin basinda acik gelir. */
   private val _isFloatingClearHidden = MutableStateFlow(false)
@@ -200,7 +212,7 @@ object BroadcastSessionHub {
       _isTabletScreenOn.value = true
     }
     if (status == BroadcastStatus.READY || status == BroadcastStatus.STARTING) {
-      _isFloatingButtonHidden.value = false
+      _isFloatingButtonHidden.value = floatingPenPreferredHidden
       _isFloatingClearHidden.value = false
     }
     _broadcastState.update { current ->

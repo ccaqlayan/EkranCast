@@ -63,6 +63,16 @@ internal fun isAspectRatioMismatched(
   return abs(srcRatio - dstRatio) / dstRatio.coerceAtLeast(0.0001f) > tolerance
 }
 
+/** Ekranla ayni oranda, uzun kenari en cok 1440 olan, cift sayili yakalama boyutu. */
+internal fun computeAspectExactCaptureSize(rawW: Int, rawH: Int, maxLongEdge: Int = 1440): Pair<Int, Int> {
+  val safeW = rawW.coerceAtLeast(2)
+  val safeH = rawH.coerceAtLeast(2)
+  val scale = minOf(1.0f, maxLongEdge.toFloat() / maxOf(safeW, safeH))
+  val w = (((safeW * scale) / 2f).roundToInt() * 2).coerceAtLeast(2)
+  val h = (((safeH * scale) / 2f).roundToInt() * 2).coerceAtLeast(2)
+  return w to h
+}
+
 internal fun computeAspectPreservingCrop(
   srcW: Int,
   srcH: Int,
@@ -676,16 +686,15 @@ class WebRtcBroadcastEngine(
     cachedRawHeight = rawH.coerceAtLeast(320)
   }
 
-  private fun computeBaseCaptureDimensions(): Pair<Int, Int> {
-    val rawW = cachedRawWidth
-    val rawH = cachedRawHeight
-    val maxLongEdge = 1440f
-    val longEdge = maxOf(rawW, rawH).coerceAtLeast(1)
-    val scale = minOf(1.0f, maxLongEdge / longEdge)
-    val alignedW = (((rawW * scale).roundToInt() / 16) * 16).coerceAtLeast(320)
-    val alignedH = (((rawH * scale).roundToInt() / 16) * 16).coerceAtLeast(320)
-    return alignedW to alignedH
-  }
+  /**
+   * Yakalama yuzeyi (sanal ekran) boyutu: ekranla AYNI oranda, cift sayi. Eskiden her kenar ayri ayri 16'nin
+   * katina yuvarlaniyordu (2800x1752 -> 1440x896, oran 1.607 / ekran 1.598); Android ekrani orani koruyarak
+   * sigdirdigi icin goruntunun sag ve solunda ~4 px siyah serit kaliyor, tahtadaki cizgilerin videodaki kopyasi
+   * kenarlara dogru birkac piksel kayiyor ve ince kalemde cift cizgi gibi gorunuyordu. Kodlayicinin istedigi
+   * 16'ya hizali boyuta olcekleme AdaptiveCapturerObserver'da yapilir; o olcekleme dogrusal oldugu icin kayma yaratmaz.
+   */
+  private fun computeBaseCaptureDimensions(): Pair<Int, Int> =
+    computeAspectExactCaptureSize(cachedRawWidth, cachedRawHeight)
 
   private fun computeAlignedDimensions(resolutionScalePercent: Int): Pair<Int, Int> {
     val (baseW, baseH) = computeBaseCaptureDimensions()

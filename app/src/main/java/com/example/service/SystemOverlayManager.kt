@@ -724,8 +724,13 @@ class SystemOverlayManager(
     ).apply {
       gravity = Gravity.TOP or Gravity.START
       val saved = lastClearPos
-      // Varsayilan: kalem dugmesinin hemen sagi, ayni satir.
-      x = saved?.first ?: (dp(DEFAULT_BUTTON_MARGIN_DP) + dp(FLOATING_BUTTON_SIZE_DP) + dp(12))
+      // Varsayilan: sol ust kose; kalem dugmesi aciksa onun hemen sagi, ayni satir.
+      val penVisible = !BroadcastSessionHub.isFloatingButtonHidden.value
+      x = saved?.first ?: if (penVisible) {
+        dp(DEFAULT_BUTTON_MARGIN_DP) + dp(FLOATING_BUTTON_SIZE_DP) + dp(12)
+      } else {
+        dp(DEFAULT_BUTTON_MARGIN_DP)
+      }
       y = saved?.second ?: dp(DEFAULT_BUTTON_TOP_DP)
       alpha = 1.0f
     }
@@ -1488,6 +1493,9 @@ private class DismissTargetOverlayView(context: Context) : LinearLayout(context)
  */
 private const val BOARD_STROKE_WIDTH_FACTOR = 0.82f
 
+/** Video sikistirmasinin ince cizgiyi yaydigi pay, tablet pikseliyle (yakalama ~%51 olcekli: 1 video px ~ 2 tablet px). */
+private const val BOARD_STROKE_BLUR_MARGIN_PX = 2f
+
 private class FullScreenInkOverlayView(context: Context) : View(context) {
 
   private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1545,11 +1553,16 @@ private class FullScreenInkOverlayView(context: Context) : View(context) {
       val effectiveAlpha = (baseAlpha * fadeFactor).roundToInt().coerceIn(0, 255)
       if (effectiveAlpha <= 1) continue
 
-      val baseWidthPx = (stroke.normalizedWidth * minDim).coerceAtLeast(3f)
-      // Tahtanin kalem cizgisi tablette biraz ince cizilir: tahtadaki net kopya, videodaki kopyayi tamamen ortsun.
-      val boardShrink = if (isBoardStroke && stroke.tool != DrawingTool.HIGHLIGHTER) BOARD_STROKE_WIDTH_FACTOR else 1f
-      val renderWidth =
-        if (stroke.tool == DrawingTool.HIGHLIGHTER) baseWidthPx * 2.4f else baseWidthPx * boardShrink
+      val rawWidthPx = stroke.normalizedWidth * minDim
+      val baseWidthPx = rawWidthPx.coerceAtLeast(3f)
+      // Tahtanin kalem cizgisi tablette ince cizilir: tahtadaki net kopya, videodaki kopyayi tamamen ortsun.
+      // Video sikistirmasi ince cizgiyi her yana ~1 video pikseli yayar; bu pay (tablet pikseliyle) dusulur ve
+      // en az 3 px siniri uygulanmaz. Yoksa ince kalemde videodaki kopya net cizgi kadar kalin kaliyor, cift gorunuyordu.
+      val renderWidth = when {
+        stroke.tool == DrawingTool.HIGHLIGHTER -> baseWidthPx * 2.4f
+        isBoardStroke -> (rawWidthPx * BOARD_STROKE_WIDTH_FACTOR - BOARD_STROKE_BLUR_MARGIN_PX).coerceAtLeast(1.5f)
+        else -> baseWidthPx
+      }
 
       if (pts.size == 1) {
         val pScale = if (stroke.tool == DrawingTool.HIGHLIGHTER) 1f else pts[0].pressure
