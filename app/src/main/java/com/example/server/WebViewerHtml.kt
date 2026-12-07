@@ -68,8 +68,26 @@ object WebViewerHtml {
     header.hidden-topbar {
       display: none !important;
     }
+    /* Tam ekran: menuden ayri, sag ustte yari saydam tek simge. */
+    #fullscreenBtn {
+      position: fixed; top: 8px; right: 8px;
+      width: 40px; height: 40px; padding: 0; border-radius: 10px;
+      display: inline-flex; align-items: center; justify-content: center;
+      background: rgba(19, 26, 38, 0.55);
+      border: 1px solid rgba(148, 163, 184, 0.35);
+      color: var(--text);
+      font-size: 20px; line-height: 1;
+      cursor: pointer;
+      z-index: 33;
+      opacity: 0.45;
+      transition: opacity 0.18s ease, background 0.18s ease;
+    }
+    #fullscreenBtn:hover, #fullscreenBtn:active, #fullscreenBtn.active:hover {
+      opacity: 1;
+      background: rgba(0, 229, 255, 0.18);
+    }
     #topbarRestoreBtn {
-      position: fixed; top: 50%; right: 8px; transform: translateY(-50%);
+      position: fixed; bottom: 8px; right: 8px;
       height: 32px; padding: 0 12px; border-radius: 999px;
       background: rgba(19, 26, 38, 0.78);
       border: 1px solid var(--primary);
@@ -477,11 +495,11 @@ object WebViewerHtml {
         <button class="tool-btn" id="btnAudioToggle" title="Tablet Video/Medya Sesini Tahtaya Aktar">🔇 Ses: Kapalı</button>
         <button class="tool-btn stop-live-btn" id="btnStopBroadcast" title="Tablet Ekran Yayınını Durdur">⏹ Yayını Durdur</button>
         <button class="tool-btn" id="btnStreamQuality" title="Görüntü Aktarım & Hız Ayarları">⚙ Görüntü</button>
-        <button class="tool-btn" id="fullscreenBtn" title="Tam Ekran">⛶ Tam Ekran</button>
         <button class="tool-btn nav-btn" id="btnHideTopbar" title="Paneli Gizle (Sadece Tablet Ekranı Görünsün)">▸ Paneli Gizle</button>
       </div>
     </header>
 
+    <button id="fullscreenBtn" title="Tam Ekran" aria-label="Tam Ekran">⛶</button>
     <button id="topbarRestoreBtn" title="Paneli Göster">◂ Menü</button>
 
     <div id="qualityPanel">
@@ -843,6 +861,7 @@ object WebViewerHtml {
             const left = Math.max(6, Math.min(window.innerWidth - pillW - 6, startLeft + dx));
             const top = Math.max(6, Math.min(window.innerHeight - pillH - 6, startTop + dy));
             topbarRestoreBtn.style.right = 'auto';
+            topbarRestoreBtn.style.bottom = 'auto';
             topbarRestoreBtn.style.transform = 'none';
             topbarRestoreBtn.style.left = Math.round(left) + 'px';
             topbarRestoreBtn.style.top = Math.round(top) + 'px';
@@ -1545,10 +1564,12 @@ object WebViewerHtml {
 
       document.addEventListener('fullscreenchange', () => {
         if (document.fullscreenElement) {
-          fullscreenBtn.textContent = '⛶ Normal Ekran';
+          fullscreenBtn.title = 'Tam Ekrandan Çık';
+          fullscreenBtn.setAttribute('aria-label', 'Tam Ekrandan Çık');
           fullscreenBtn.classList.add('active');
         } else {
-          fullscreenBtn.textContent = '⛶ Tam Ekran';
+          fullscreenBtn.title = 'Tam Ekran';
+          fullscreenBtn.setAttribute('aria-label', 'Tam Ekran');
           fullscreenBtn.classList.remove('active');
         }
         setTimeout(fitStageContainer, 60);
