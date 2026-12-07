@@ -132,6 +132,7 @@ class ScreenBroadcastService : Service() {
     super.onCreate()
     activeInstance = this
     BroadcastSessionHub.initCloudBridge(applicationContext)
+    BroadcastSessionHub.loadFloatingPenPreference(applicationContext)
     BroadcastSessionHub.setHasAudioRecordPermission(
       ContextCompat.checkSelfPermission(
         applicationContext,
@@ -397,7 +398,8 @@ class ScreenBroadcastService : Service() {
     cancelResumeNotification()
     overlayManager?.hideResumePromptOverlay()
     overlayManager?.setAllowed(false)
-    BroadcastSessionHub.setFloatingButtonHidden(false)
+    // Yuzen kalem dugmesi ayara gore gelir (varsayilan kapali); sil dugmesi acik gelir.
+    BroadcastSessionHub.resetFloatingButtonsForNewBroadcast()
     BroadcastSessionHub.setTabletScreenOn(powerManager?.isInteractive ?: true)
 
     acquireConnectionLocks()

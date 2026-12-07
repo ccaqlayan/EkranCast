@@ -148,6 +148,29 @@ object BroadcastSessionHub {
     floatingPenPreferredHidden = hidden
   }
 
+  /** Kayitli ayari okur (BroadcastStudioViewModel ile ayni kayit). Servis uygulama ekranindan once baslasa da dogru olsun. */
+  fun loadFloatingPenPreference(context: Context) {
+    runCatching {
+      val prefs = context.getSharedPreferences(STUDIO_PREFS_NAME, Context.MODE_PRIVATE)
+      floatingPenPreferredHidden = prefs.getBoolean(KEY_FLOATING_PEN_HIDDEN, true)
+    }
+  }
+
+  /**
+   * Yeni yayin basliyor: yuzen kalem dugmesi ayara gore (varsayilan kapali), yuzen sil dugmesi acik gelir.
+   * Eskiden yayin servisi kalem dugmesini burada kosulsuz aciyordu ve ayar kapali olsa da dugme beliriyordu.
+   */
+  fun resetFloatingButtonsForNewBroadcast() {
+    _isFloatingButtonHidden.value = floatingPenPreferredHidden
+    _isFloatingClearHidden.value = false
+    if (floatingPenPreferredHidden && _brushSettings.value.isOverlayInteractiveDraw) {
+      _brushSettings.update { it.copy(isOverlayInteractiveDraw = false) }
+    }
+  }
+
+  const val STUDIO_PREFS_NAME = "ekrancast_studio_prefs"
+  const val KEY_FLOATING_PEN_HIDDEN = "floating_pen_hidden"
+
   /** Tablette yuzen sil dugmesi gizli mi? Her yayin basinda acik gelir. */
   private val _isFloatingClearHidden = MutableStateFlow(false)
   val isFloatingClearHidden: StateFlow<Boolean> = _isFloatingClearHidden.asStateFlow()
