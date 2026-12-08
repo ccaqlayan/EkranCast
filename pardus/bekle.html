@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>EkranCast USB – Tablet bekleniyor</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #0b1220; color: #e5edf7; font-family: system-ui, sans-serif; }
+  body { display: flex; align-items: center; justify-content: center; }
+  .card { max-width: 760px; padding: 36px 44px; border-radius: 22px; background: #131c2e; border: 1px solid #243049; }
+  h1 { margin: 0 0 18px; font-size: 34px; }
+  ol { font-size: 22px; line-height: 1.6; padding-left: 28px; margin: 0 0 22px; }
+  .durum { font-size: 22px; color: #00e5ff; margin-bottom: 18px; }
+  .not { font-size: 17px; color: #94a3b8; line-height: 1.5; }
+  button { font-size: 22px; padding: 12px 26px; border-radius: 12px; border: 0; background: #00e5ff; color: #00141a; font-weight: 700; cursor: pointer; }
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Tableti USB kabloyla takın</h1>
+  <ol>
+    <li>Tableti tahtanın USB girişine <b>veri kablosuyla</b> takın.</li>
+    <li>Tablette <b>EkranCast</b> açık olsun (kapalıysa kendiliğinden açılır).</li>
+    <li>İlk kez takıyorsanız tablette çıkan <b>“USB hata ayıklamaya izin verilsin mi?”</b> sorusunda
+      “Her zaman izin ver”i işaretleyip onaylayın.</li>
+  </ol>
+  <div class="durum" id="durum">Tablet bekleniyor…</div>
+  <button id="dene">Bağlan</button>
+  <p class="not">Bağlantı kurulunca EkranCast sayfası kendiliğinden açılır. Tablette bir kez yapılacak ayar:
+    Ayarlar → Geliştirici seçenekleri → <b>USB hata ayıklama</b> açık; Samsung'da Ayarlar → Güvenlik →
+    <b>Otomatik Engelleyici</b> kapalı.</p>
+</div>
+<script>
+  var URL_SAYFA = 'http://localhost:38080/#tam=1';
+  var durum = document.getElementById('durum');
+  document.getElementById('dene').onclick = function () { location.href = URL_SAYFA; };
+  function yokla() {
+    fetch('http://localhost:38080/health', { mode: 'no-cors', cache: 'no-store' })
+      .then(function () {
+        durum.textContent = 'Tablet bağlandı, açılıyor…';
+        location.href = URL_SAYFA;
+      })
+      .catch(function () { setTimeout(yokla, 1500); });
+  }
+  yokla();
+</script>
+</body>
+</html>

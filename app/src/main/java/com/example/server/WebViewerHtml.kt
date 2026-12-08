@@ -1497,6 +1497,7 @@ object WebViewerHtml {
 
       async function perfVideoSnapshot() {
         const out = { t: performance.now() };
+        if (usbVideoActive()) out.usb = Object.assign({}, usbStats);
         try {
           if (pc) {
             const rep = await pc.getStats();
@@ -1599,7 +1600,19 @@ object WebViewerHtml {
           row('Tuval', cv.w + '×' + cv.h + ' piksel (' + Math.round(cv.cssW) + '×' + Math.round(cv.cssH) + ' × ' + cv.scale.toFixed(2) + ')');
         }
 
-        if (v0 && v1 && v1.decoded != null && v0.decoded != null) {
+        if (v0 && v1 && v0.usb && v1.usb) {
+          const sec = Math.max(0.5, (v1.t - v0.t) / 1000);
+          const u0 = v0.usb, u1 = v1.usb;
+          const nDec = u1.decoded - u0.decoded;
+          const drop = u1.dropped - u0.dropped;
+          const mbps = 8 * (u1.bytes - u0.bytes) / sec / 1e6;
+          const dn = u1.decodeN - u0.decodeN;
+          const decMs = dn > 0 ? (u1.decodeMsSum - u0.decodeMsSum) / dn : null;
+          row('Video (USB kablo)', (nDec / sec).toFixed(1) + ' kare/sn · düşen ' + perfTag(drop > 3, String(drop)) +
+            ' · çözme ' + perfTag(decMs != null && decMs > 15, perfMs(decMs)) + '<br>' +
+            (video.videoWidth || '?') + '×' + (video.videoHeight || '?') + ' · ' + mbps.toFixed(1) + ' Mbps · ' +
+            perfEsc(u1.codec || '?') + ' · ' + perfEsc(u1.hw || '?'));
+        } else if (v0 && v1 && v1.decoded != null && v0.decoded != null) {
           const sec = Math.max(0.5, (v1.t - v0.t) / 1000);
           const nDec = v1.decoded - v0.decoded;
           const fps = nDec / sec;
@@ -1816,6 +1829,8 @@ object WebViewerHtml {
       }
 
       function transportLabel() {
+        if (usbVideoActive()) return 'CANLI • USB kablo';
+        if (IS_LOCALHOST) return 'CANLI • USB kablo (görüntü Wi‑Fi)';
         if (dcReady) return 'CANLI • Doğrudan (yerel ağ)';
         if (window.EKRANCAST_WS_URL) return 'CANLI • Site köprüsü';
         return 'CANLI • WebRTC P2P';
@@ -1882,6 +1897,190 @@ object WebViewerHtml {
         };
       }
 
+      // ---- USB kablo goruntusu ----
+      // Tahtadaki "EkranCast USB" programi tabletin portunu kablodan bu bilgisayarin localhost'una yonlendirir
+      // (adb forward). Sayfa localhost'tan acildiysa goruntu WebRTC yerine /usbvideo'dan H.264 olarak gelir ve
+      // Chrome'un WebCodecs cozucusuyle aninda cozulur (ag, titreme tamponu yok). Desteklenmezse WebRTC'ye donulur.
+      const IS_LOCALHOST = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+      const USB_VIDEO_SUPPORTED = IS_LOCALHOST && !window.EKRANCAST_WS_URL &&
+        typeof VideoDecoder === 'function' && typeof EncodedVideoChunk === 'function' &&
+        typeof MediaStreamTrackGenerator === 'function';
+      let usbVideoFailed = false;
+      let usbV = null;
+      let usbQualitySent = false;
+      const usbStats = { packets: 0, decoded: 0, dropped: 0, bytes: 0, decodeMsSum: 0, decodeN: 0, codec: '', hw: '' };
+
+      function usbVideoActive() {
+        return !!(usbV && usbV.gotConfig);
+      }
+
+      function startUsbVideo() {
+        if (!USB_VIDEO_SUPPORTED || usbVideoFailed) return false;
+        if (usbV) {
+          if (usbV.gotConfig) usbRequestKey(usbV);
+          return true;
+        }
+        const wsUrl = buildWsUrl();
+        const qIdx = wsUrl.indexOf('?');
+        const wsPath = qIdx >= 0 ? wsUrl.slice(0, qIdx) : wsUrl;
+        const url = wsPath.slice(0, wsPath.lastIndexOf('/ws')) + '/usbvideo' + (qIdx >= 0 ? wsUrl.slice(qIdx) : '');
+        const s = { ws: null, decoder: null, gen: null, writer: null, cfg: null, needKey: true, opened: false,
+          gotConfig: false, lastKeyReq: 0, writes: 0, submitAt: new Map() };
+        usbV = s;
+        try {
+          s.ws = new WebSocket(url);
+        } catch (_) {
+          usbV = null;
+          usbVideoFailed = true;
+          return false;
+        }
+        s.ws.binaryType = 'arraybuffer';
+        s.ws.onopen = () => { s.opened = true; };
+        s.ws.onmessage = (evt) => {
+          if (usbV !== s) return;
+          if (typeof evt.data === 'string') {
+            let msg = null;
+            try { msg = JSON.parse(evt.data); } catch (_) { return; }
+            if (msg && msg.type === 'usb_video_config') usbConfigure(s, msg);
+            return;
+          }
+          usbHandlePacket(s, evt.data);
+        };
+        s.ws.onclose = () => {
+          if (usbV !== s) return;
+          const neverOpened = !s.opened;
+          stopUsbVideo();
+          // Eski tablet surumu (/usbvideo yok) ya da desteklenmeyen durum: WebRTC'ye don.
+          if (neverOpened) usbVideoFailed = true;
+          if (currentBroadcastStatus === 'LIVE') requestWebRtcStream(true);
+        };
+        return true;
+      }
+
+      function stopUsbVideo() {
+        const s = usbV;
+        usbV = null;
+        if (!s) return;
+        try { s.ws && s.ws.close(); } catch (_) {}
+        try { s.decoder && s.decoder.state !== 'closed' && s.decoder.close(); } catch (_) {}
+        try { s.writer && s.writer.close(); } catch (_) {}
+        if (s.gen && video.srcObject && video.srcObject.getVideoTracks().indexOf(s.gen) >= 0) {
+          video.srcObject = null;
+        }
+        refreshTransportBadge();
+      }
+
+      function usbRequestKey(s) {
+        const now = performance.now();
+        if (now - s.lastKeyReq < 300) return;
+        s.lastKeyReq = now;
+        try { s.ws.send('{"type":"usb_keyframe"}'); } catch (_) {}
+      }
+
+      function usbEnsureOutput(s) {
+        if (s.gen) return;
+        s.gen = new MediaStreamTrackGenerator({ kind: 'video' });
+        s.writer = s.gen.writable.getWriter();
+        if (pc) {
+          try { pc.close(); } catch (_) {}
+          pc = null;
+        }
+        video.srcObject = new MediaStream([s.gen]);
+        video.play().catch(() => {});
+      }
+
+      function usbConfigure(s, msg) {
+        s.cfg = msg;
+        s.gotConfig = true;
+        s.needKey = true;
+        usbStats.codec = msg.codec || '';
+        usbEnsureOutput(s);
+        try {
+          if (!s.decoder || s.decoder.state === 'closed') {
+            s.decoder = new VideoDecoder({
+              output: (frame) => usbOnDecoded(s, frame),
+              error: () => usbOnDecodeError(s)
+            });
+          }
+          s.decoder.configure({
+            codec: msg.codec,
+            codedWidth: msg.width,
+            codedHeight: msg.height,
+            optimizeForLatency: true,
+            hardwareAcceleration: 'no-preference'
+          });
+        } catch (_) {
+          usbOnDecodeError(s);
+          return;
+        }
+        if (VideoDecoder.isConfigSupported) {
+          VideoDecoder.isConfigSupported({ codec: msg.codec, hardwareAcceleration: 'prefer-hardware' })
+            .then((r) => { usbStats.hw = r && r.supported ? 'donanım olabilir' : 'yazılım'; })
+            .catch(() => {});
+        }
+        usbRequestKey(s);
+        connBadge.className = 'badge live';
+        connText.textContent = transportLabel();
+        if (!usbQualitySent && performance.now() - lastLocalQualityEditAt > 2000) {
+          // Kablo genis: ilk baglantida tam cozunurluk ve yuksek kalite istenir (ayarlardan degistirilebilir).
+          usbQualitySent = true;
+          sendJson({ type: 'stream_config', resolutionScale: 100, fps: 30, quality: 85 });
+        }
+      }
+
+      function usbOnDecodeError(s) {
+        if (usbV !== s) return;
+        try { s.decoder && s.decoder.state !== 'closed' && s.decoder.close(); } catch (_) {}
+        s.decoder = null;
+        s.needKey = true;
+        if (s.cfg) {
+          setTimeout(() => { if (usbV === s && s.cfg) usbConfigure(s, s.cfg); }, 50);
+        }
+      }
+
+      function usbHandlePacket(s, buf) {
+        if (!(buf instanceof ArrayBuffer) || buf.byteLength < 10) return;
+        usbStats.packets++;
+        usbStats.bytes += buf.byteLength;
+        const dv = new DataView(buf);
+        const key = (dv.getUint8(0) & 1) === 1;
+        const ts = dv.getUint32(1) * 4294967296 + dv.getUint32(5);
+        const d = s.decoder;
+        if (!d || d.state !== 'configured') return;
+        if (s.needKey && !key) { usbStats.dropped++; usbRequestKey(s); return; }
+        // Cozucu geride kaldiysa bekletme: anahtar kareye kadar ara kareler atilir.
+        if (!key && d.decodeQueueSize > 2) {
+          usbStats.dropped++;
+          s.needKey = true;
+          usbRequestKey(s);
+          return;
+        }
+        s.needKey = false;
+        try {
+          s.submitAt.set(ts, performance.now());
+          if (s.submitAt.size > 60) s.submitAt.clear();
+          d.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data: new Uint8Array(buf, 9) }));
+        } catch (_) {
+          usbOnDecodeError(s);
+        }
+      }
+
+      function usbOnDecoded(s, frame) {
+        if (usbV !== s || !s.writer) { frame.close(); return; }
+        usbStats.decoded++;
+        const t0 = s.submitAt.get(frame.timestamp);
+        if (t0 !== undefined) {
+          usbStats.decodeMsSum += performance.now() - t0;
+          usbStats.decodeN++;
+          s.submitAt.delete(frame.timestamp);
+        }
+        if (s.writes > 1) { usbStats.dropped++; frame.close(); return; }
+        s.writes++;
+        const firstFrame = video.videoWidth === 0;
+        s.writer.write(frame).then(() => { s.writes--; }, () => { s.writes--; });
+        if (firstFrame) setTimeout(onVideoDimensionsReady, 60);
+      }
+
       let remoteDescSet = false;
       let pendingRemoteIceCandidates = [];
       let currentBroadcastStatus = 'READY';
@@ -1893,6 +2092,7 @@ object WebViewerHtml {
         if (isTabletScreenOff || currentBroadcastStatus === 'PAUSED') {
           return;
         }
+        if (startUsbVideo()) return;
         const now = performance.now();
         if (!force && (now - lastWebRtcRequestAt) < 1800) {
           return;
@@ -1968,6 +2168,7 @@ object WebViewerHtml {
       async function handleSignalingMessage(msg) {
         switch (msg.type) {
           case 'webrtc_offer': {
+            if (usbVideoActive()) break; // goruntu USB kablodan geliyor
             lastWebRtcRequestAt = performance.now();
             setupPeerConnection();
             await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: msg.sdp }));
@@ -2010,7 +2211,7 @@ object WebViewerHtml {
           }
           case 'auth_ok': {
             if (msg.j) {
-              try { sessionStorage.setItem(AUTH_TOKEN_KEY, String(msg.j)); } catch (_) {}
+              try { authTokenStore().setItem(AUTH_TOKEN_KEY, String(msg.j)); } catch (_) {}
             }
             showAuthOverlay('Tablete Bağlanılıyor...', 'Onay alındı.', true);
             break;
@@ -2162,6 +2363,7 @@ object WebViewerHtml {
         } else {
           // READY (Standby: connected to tablet app, waiting for user to press Start Broadcast)
           applyAudioStreamUi(false);
+          stopUsbVideo();
           if (pc) {
             try { pc.close(); } catch (_) {}
             pc = null;
@@ -2191,6 +2393,12 @@ object WebViewerHtml {
       // Site karekod/kodla yonlendirirken tabletin erisim anahtarini adrese #a= ile ekler; elle yazilan adreste
       // anahtar yoktur, tablette onay istenir ve onaylaninca verilen jeton bu sekme icin saklanir.
       // Anahtar bu sekmeye saklanip adres cubugundan silinir: tahtada adres gorunse de anahtar gorunmez.
+      // USB kablo (localhost) sayfasinda onay jetonu sekmeler arasi saklanir: tahtadaki program kablo her takildiginda
+      // tarayiciyi yeniden acar, tablet uygulamasi acik kaldikca yeniden onay istenmez. Agdan acilan sayfada sekmeye ozel.
+      function authTokenStore() {
+        return IS_LOCALHOST ? localStorage : sessionStorage;
+      }
+
       function buildWsUrl() {
         if (window.EKRANCAST_WS_URL) return window.EKRANCAST_WS_URL;
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -2205,7 +2413,7 @@ object WebViewerHtml {
         }
         if (accessKey) params.push('a=' + accessKey);
         let token = null;
-        try { token = sessionStorage.getItem(AUTH_TOKEN_KEY); } catch (_) {}
+        try { token = authTokenStore().getItem(AUTH_TOKEN_KEY); } catch (_) {}
         if (token) params.push('j=' + encodeURIComponent(token));
         return proto + '//' + location.host + '/ws' + (params.length ? '?' + params.join('&') : '');
       }

@@ -5,6 +5,8 @@ import com.example.data.BroadcastSessionHub
 import com.example.data.PendingViewerRequest
 import com.example.model.SignalingProtocol
 import com.example.model.WsProtocolMessage
+import com.example.service.UsbVideoClient
+import com.example.service.UsbVideoHub
 import io.ktor.http.ContentType
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
@@ -177,6 +179,9 @@ class LanSignalingServer(
   private var a11yStatusJob: Job? = null
   private var streamQualityJob: Job? = null
   private var broadcastStatusJob: Job? = null
+
+  /** USB kablodan (adb forward, 127.0.0.1) bagli izleme sayfasi sayisi; tahtadaki program /health'ten okur. */
+  private val usbViewerCount = AtomicInteger(0)
   private var audioStatusJob: Job? = null
   private var tabletScreenJob: Job? = null
   private var inkMirrorJob: Job? = null
@@ -340,7 +345,8 @@ class LanSignalingServer(
           call.response.headers.append("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
           val statusName = BroadcastSessionHub.broadcastState.value.status.name
           call.respondText(
-            text = """{"status":"ok","broadcastStatus":"$statusName","viewers":${sessions.size}}""",
+            text = """{"status":"ok","app":"ekrancast","broadcastStatus":"$statusName","viewers":${sessions.size},""" +
+              """"usbVideo":true,"usbViewers":${usbViewerCount.get()},"usbClients":${UsbVideoHub.clientCount.value}}""",
             contentType = ContentType.Application.Json,
           )
         }
@@ -351,7 +357,8 @@ class LanSignalingServer(
           val approvalToken = call.request.queryParameters["j"]
           if (!isAuthorized(accessKey, approvalToken)) {
             val address = call.request.local.remoteAddress
-            val browser = describeBrowser(call.request.headers["User-Agent"])
+            val browser = describeBrowser(call.request.headers["User-Agent"]) +
+              if (isLoopbackAddress(address)) " · USB kablo" else ""
             val newToken = awaitViewerApproval(this, clientId, address, browser) ?: return@webSocket
             send(authOkMessage(newToken))
           }
@@ -365,6 +372,8 @@ class LanSignalingServer(
             }
           }
           registerViewer(ktorSession)
+          val viaUsb = isLoopbackAddress(call.request.local.remoteAddress)
+          if (viaUsb) usbViewerCount.incrementAndGet()
 
           try {
             for (frame in incoming) {
@@ -374,7 +383,37 @@ class LanSignalingServer(
               }
             }
           } finally {
+            if (viaUsb) usbViewerCount.decrementAndGet()
             unregisterViewer(clientId)
+          }
+        }
+
+        // USB kablo (adb forward) ile bagli tahtaya H.264 goruntu. Kalem iletileri beklemesin diye /ws'ten ayri.
+        // Onay /ws uzerinden alinir; burada yalnizca anahtar ya da onay jetonu kabul edilir.
+        webSocket("/usbvideo") {
+          if (!isAuthorized(call.request.queryParameters["a"], call.request.queryParameters["j"])) {
+            close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "yetkisiz"))
+            return@webSocket
+          }
+          val out = Channel<Frame>(capacity = USB_VIDEO_QUEUE)
+          val client = UsbWebSocketClient(out)
+          val sender = launch {
+            for (f in out) {
+              client.takeConfig()?.let { send(Frame.Text(it)) }
+              send(f)
+            }
+          }
+          UsbVideoHub.register(client)
+          try {
+            for (frame in incoming) {
+              if (frame is Frame.Text && frame.readText().contains("\"usb_keyframe\"")) {
+                UsbVideoHub.requestKeyframe()
+              }
+            }
+          } finally {
+            UsbVideoHub.unregister(client)
+            out.close()
+            sender.cancel()
           }
         }
       }
@@ -750,5 +789,45 @@ class LanSignalingServer(
       }
       return if (os != null) "$browser · $os" else browser
     }
+
+    /** USB goruntu kuyrugu (kare). Tahta yetisemezse kareler atilir, gecikme birikmez. */
+    internal const val USB_VIDEO_QUEUE = 3
+
+    /** Tabletin kendisinden (adb forward ile USB kablodan) gelen baglanti mi? */
+    internal fun isLoopbackAddress(address: String): Boolean =
+      address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1" || address.startsWith("127.")
+  }
+}
+
+/**
+ * Bir USB goruntu baglantisinin kuyrugu. Kuyruk dolunca kare atilir ve bir sonraki anahtar kareye kadar ara kareler
+ * gonderilmez (tahtanin cozucusu eksik kareyle bozulmasin). Yapilandirma iletisi bir sonraki kareden once gider.
+ */
+internal class UsbWebSocketClient(private val out: Channel<Frame>) : UsbVideoClient {
+  @Volatile
+  private var needKey = true
+
+  @Volatile
+  private var pendingConfig: String? = null
+
+  override fun offerPacket(packet: ByteArray, key: Boolean): Boolean {
+    if (needKey && !key) return true
+    if (!out.trySend(Frame.Binary(true, packet)).isSuccess) {
+      needKey = true
+      return false
+    }
+    if (key) needKey = false
+    return true
+  }
+
+  override fun offerConfig(configJson: String) {
+    pendingConfig = configJson
+    needKey = true
+  }
+
+  fun takeConfig(): String? {
+    val c = pendingConfig ?: return null
+    pendingConfig = null
+    return c
   }
 }

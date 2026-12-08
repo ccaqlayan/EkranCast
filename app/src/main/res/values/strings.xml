@@ -115,6 +115,14 @@
     <string name="settings_section_stream">Görüntü ve hız</string>
     <string name="settings_section_permissions">İzinler</string>
     <string name="settings_section_troubleshooting">Sorun giderme</string>
+    <string name="settings_section_usb">Tahtaya USB kabloyla bağlan</string>
+    <string name="usb_hint">Tablet tahtanın USB girişine takılınca görüntü, kalem ve dokunma kablodan gider: daha az gecikme, daha net görüntü, ağ gerekmez. Tahtaya bir kez \"EkranCast USB\" programı kurulur.</string>
+    <string name="usb_steps">1. Ayarlar › Tablet hakkında › Yazılım bilgileri › \"Yapım numarası\"na 7 kez dokunun.\n2. Geliştirici seçenekleri › \"USB hata ayıklama\"yı açın.\n3. Samsung: Güvenlik ve gizlilik › \"Otomatik Engelleyici\" kapalı olmalı.\n4. İlk takışta çıkan izin sorusunda \"Her zaman izin ver\"i işaretleyin.</string>
+    <string name="usb_debug_on">USB hata ayıklama açık</string>
+    <string name="usb_debug_off">USB hata ayıklama kapalı</string>
+    <string name="usb_connected_boards">%1$d tahta USB kablodan görüntü alıyor</string>
+    <string name="action_open_developer_options">Geliştirici seçeneklerini aç</string>
+    <string name="label_usb_chip">USB</string>
     <string name="settings_section_danger">Tehlikeli bölge</string>
     <string name="label_brush_options_sheet">Renk, Kalınlık ve İşlemler</string>
     <string name="action_audio_stream_off">Ses: Kapalı</string>

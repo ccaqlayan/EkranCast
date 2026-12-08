@@ -214,6 +214,7 @@ class WebRtcBroadcastEngine(
   private var adaptiveObserver: AdaptiveCapturerObserver? = null
   private var videoSource: VideoSource? = null
   private var localVideoTrack: VideoTrack? = null
+  private var usbStreamer: UsbVideoStreamer? = null
 
   @Volatile
   private var isStarted = false
@@ -286,8 +287,14 @@ class WebRtcBroadcastEngine(
     val initialQuality = BroadcastSessionHub.effectiveStreamQuality()
     val (initW, initH) = computeAlignedDimensions(initialQuality.resolutionScalePercent)
 
+    // USB kabloyla bagli tahta icin ayni kareler H.264 kodlayicisina da gider (ikinci yakalama acilmaz).
+    val usb = UsbVideoStreamer(rootEgl.eglBaseContext) { adaptiveObserver?.requestImmediateFrame() }
+    usb.updateQuality(initialQuality)
+    usbStreamer = usb
+    UsbVideoHub.attach(usb)
+
     val observer = AdaptiveCapturerObserver(
-      delegate = source.capturerObserver,
+      delegate = TeeCapturerObserver(source.capturerObserver) { frame -> usb.onFrame(frame) },
       surfaceTextureHelper = textureHelper,
       rawScreenWidth = cachedRawWidth,
       rawScreenHeight = cachedRawHeight,
@@ -424,6 +431,7 @@ class WebRtcBroadcastEngine(
   fun applyStreamQualityConfig(config: StreamQualityConfig) {
     if (!isStarted) return
     val sanitized = config.sanitized()
+    usbStreamer?.updateQuality(sanitized)
     runCatching {
       runOnEngine {
         if (!isStarted) return@runOnEngine
@@ -649,6 +657,11 @@ class WebRtcBroadcastEngine(
     runCatching { engineExecutor.awaitTermination(500L, TimeUnit.MILLISECONDS) }
     adaptiveObserver?.release()
     adaptiveObserver = null
+    usbStreamer?.let { s ->
+      UsbVideoHub.detach(s)
+      s.release()
+    }
+    usbStreamer = null
 
     lastOfferCreatedAtMs.clear()
     videoSenders.clear()

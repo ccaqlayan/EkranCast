@@ -566,6 +566,44 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun usbVideo_packetCodecBitrateAndQueue() {
+    // Paket: [bayrak][zaman 8 bayt buyuk uclu][veri]
+    val pkt = com.example.service.buildUsbVideoPacket(byteArrayOf(7, 8), key = true, ptsUs = 0x0102030405060708L)
+    assertEquals(11, pkt.size)
+    assertEquals(1, pkt[0].toInt())
+    assertEquals(listOf(1, 2, 3, 4, 5, 6, 7, 8), (1..8).map { pkt[it].toInt() })
+    assertEquals(listOf(7, 8), listOf(pkt[9].toInt(), pkt[10].toInt()))
+    assertEquals(0, com.example.service.buildUsbVideoPacket(byteArrayOf(1), key = false, ptsUs = 5L)[0].toInt())
+
+    // SPS'ten codec dizgesi (High 4.0) ve SPS yoksa varsayilan.
+    val sps = byteArrayOf(0, 0, 0, 1, 0x67, 0x64, 0x00, 0x28, 0x11, 0, 0, 0, 1, 0x68, 0x22)
+    assertEquals("avc1.640028", com.example.service.avcCodecStringFromAnnexB(sps))
+    assertEquals("avc1.42C028", com.example.service.avcCodecStringFromAnnexB(byteArrayOf(1, 2, 3)))
+
+    // Bit hizi sinirlar icinde; kalite artinca artar.
+    val low = com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(35, 10, 25))
+    val high = com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(100, 60, 100))
+    assertEquals(2_000_000, low)
+    assertEquals(24_000_000, high)
+
+    // Kuyruk: anahtar kare gelmeden ara kare gonderilmez; dolunca kare atilir ve yeniden anahtar beklenir.
+    val ch = kotlinx.coroutines.channels.Channel<io.ktor.websocket.Frame>(capacity = 2)
+    val client = com.example.server.UsbWebSocketClient(ch)
+    assertTrue(client.offerPacket(byteArrayOf(1), key = false))
+    assertTrue(ch.tryReceive().isFailure)
+    assertTrue(client.offerPacket(byteArrayOf(2), key = true))
+    assertTrue(client.offerPacket(byteArrayOf(3), key = false))
+    assertFalse(client.offerPacket(byteArrayOf(4), key = false))
+    assertTrue(client.offerPacket(byteArrayOf(5), key = false)) // atlandi (anahtar bekleniyor), istek tekrar edilmez
+    client.offerConfig("{}")
+    assertEquals("{}", client.takeConfig())
+    assertEquals(null, client.takeConfig())
+
+    assertTrue(LanSignalingServer.isLoopbackAddress("127.0.0.1"))
+    assertFalse(LanSignalingServer.isLoopbackAddress("192.168.1.20"))
+  }
+
+  @Test
   fun boardInking_lowersFpsWhileWritingAndRestoresAfter() {
     assertEquals("""{"type":"ink_busy","on":true}""", SignalingProtocol.encode(WsProtocolMessage.InkBusy(true)))
     assertEquals(WsProtocolMessage.InkBusy(false), SignalingProtocol.decode("""{"type":"ink_busy","on":false}"""))

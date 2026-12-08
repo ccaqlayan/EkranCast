@@ -1,0 +1,43 @@
+EkranCast USB – Tableti USB kabloyla tahtaya bağlama (Pardus)
+==============================================================
+
+Ne işe yarar?
+  Tablet, tahtanın USB girişine kabloyla takılınca EkranCast görüntüsü, kalem ve dokunma Wi-Fi yerine
+  kablodan gider. Gecikme azalır, görüntü daha nettir, ağ gerekmez; tablet bu sırada şarj da olur.
+
+TABLETTE BİR KEZ YAPILACAKLAR
+  1. Ayarlar > Tablet hakkında > Yazılım bilgileri > "Yapım numarası"na 7 kez dokunun
+     (Geliştirici seçenekleri açılır).
+  2. Ayarlar > Geliştirici seçenekleri > "USB hata ayıklama"yı açın.
+  3. Samsung: Ayarlar > Güvenlik ve gizlilik > "Otomatik Engelleyici" kapalı olmalı
+     (açıkken USB bağlantısını engeller).
+  4. Tableti tahtaya ilk taktığınızda çıkan "USB hata ayıklamaya izin verilsin mi?" sorusunda
+     "Bu bilgisayardan her zaman izin ver"i işaretleyip "İzin ver"e dokunun.
+
+1) ÖNCE DENEME (kurulum yapmadan, 2 dakika)
+  Klasörde "deneme.sh" dosyasını terminalde çalıştırın:  bash deneme.sh
+  Program tableti görüp göremediğini dener ve bir rapor yazar. Her şey yolundaysa EkranCast sayfası açılır.
+  Raporun fotoğrafını gönderin. Rapor şu klasöre de kaydedilir: ~/.local/state/ekrancast-usb/
+
+2) KURULUM (her tahtada bir kez, yönetici yetkisi gerekmez)
+  Klasörde terminal açıp:  bash kur.sh
+  - Masaüstüne ve menüye "EkranCast USB" kısayolu eklenir.
+  - Oturum açılınca arka planda çalışır: tablet takılınca EkranCast sayfası kendiliğinden açılır.
+  - Tablette EkranCast kapalıysa kendiliğinden açılır.
+  - İlk kurulumda Google'ın resmî "platform-tools" paketinden adb indirilir (internet gerekir).
+
+KULLANIM
+  Tableti takın > tahtada EkranCast sayfası açılır > tablette ilk seferde "İzin ver" deyin >
+  tablette "Yayını Başlat". Sayfanın sağ üstünde "CANLI • USB kablo" yazar.
+
+SORUN GİDERME
+  - Rapor "no permissions" diyorsa: Bu kullanıcının USB izni yok. BT sorumlusu bir kez
+      sudo bash bt-usb-izni.sh
+    çalıştırmalıdır (yalnızca Android tabletlere erişim izni ekler).
+  - "unauthorized": Tablette çıkan izin sorusunu onaylayın.
+  - Tablet hiç görünmüyorsa: veri aktarabilen bir kablo kullanın, başka USB girişini deneyin,
+    USB hata ayıklama ve Otomatik Engelleyici ayarlarını kontrol edin.
+  - CastSlate programı da açıksa ikisi aynı anda aynı tableti kullanamaz; birini kapatın.
+
+KALDIRMA
+  bash ~/.local/share/ekrancast-usb/kaldir.sh

@@ -61,6 +61,7 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Speed
 import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.material.icons.outlined.TouchApp
+import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -82,6 +83,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -378,6 +380,14 @@ private fun FixedTopBroadcastBar(
             text = viewerText,
             highlighted = broadcastState.connectedViewers > 0,
           )
+          val usbBoards by com.example.service.UsbVideoHub.clientCount.collectAsState()
+          if (usbBoards > 0) {
+            TelemetryChip(
+              icon = Icons.Outlined.Usb,
+              text = stringResource(R.string.label_usb_chip),
+              highlighted = true,
+            )
+          }
           TelemetryChip(
             icon = Icons.Outlined.Speed,
             text = broadcastState.latencyMs?.let {
@@ -1696,6 +1706,11 @@ private fun SettingsPanelContent(
         onRequestPermission = onRequestBatteryOptimizationPermission,
       )
     }
+
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+
+    // USB kabloyla tahtaya baglanma
+    UsbConnectSection()
 
     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
 
