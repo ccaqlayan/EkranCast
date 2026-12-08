@@ -19,6 +19,9 @@
   var MAX_CANVAS_PIXELS = 2560 * 1440;
   var MAX_ACTIVE_POINTERS = 10;
   var MIN_POINT_DIST_PX = 1.2;
+  /** Yazarken tablete "tahta yaziyor" bildirimi: yenileme araligi ve kalem kalktiktan sonra bitis gecikmesi (ms). */
+  var INK_BUSY_KEEPALIVE_MS = 2000;
+  var INK_BUSY_RELEASE_MS = 700;
   var NET_FLUSH_MS = 40;
   var ERASE_FLUSH_MS = 120;
   var PALM_CONTACT_PX = 120;
@@ -147,6 +150,32 @@
       if (!online()) return false;
       deps.sendJson(obj);
       return true;
+    }
+    // Tahtada yazarken tablet goruntu kare hizini dusurur (tahta islemcisi yazmaya ayrilir).
+    var inkBusyOn = false, inkBusyKeepTimer = null, inkBusyOffTimer = null;
+    function hasLiveFree() {
+      var any = false;
+      live.forEach(function (c) { if (c.type === 'free') any = true; });
+      return any;
+    }
+    function inkBusyStart() {
+      if (inkBusyOffTimer) { clearTimeout(inkBusyOffTimer); inkBusyOffTimer = null; }
+      if (!inkBusyOn) inkBusyOn = send({ type: 'ink_busy', on: true });
+      if (inkBusyOn && !inkBusyKeepTimer) {
+        inkBusyKeepTimer = setInterval(function () {
+          if (hasLiveFree()) send({ type: 'ink_busy', on: true });
+        }, INK_BUSY_KEEPALIVE_MS);
+      }
+    }
+    function inkBusyStop() {
+      if (!inkBusyOn || inkBusyOffTimer || hasLiveFree()) return;
+      inkBusyOffTimer = setTimeout(function () {
+        inkBusyOffTimer = null;
+        if (hasLiveFree()) return;
+        if (inkBusyKeepTimer) { clearInterval(inkBusyKeepTimer); inkBusyKeepTimer = null; }
+        inkBusyOn = false;
+        send({ type: 'ink_busy', on: false });
+      }, INK_BUSY_RELEASE_MS);
     }
     function handoffDelay() {
       var rtt = deps.getRtt ? (deps.getRtt() || 150) : 150;
@@ -293,6 +322,59 @@
       requestAnimationFrame(frame);
     }
 
+    /*
+     * Parca parca cizim: yalnizca bu tahtada cizilen kalem cizgileri surerken ust tuval her karede silinip
+     * cizgiler bastan cizilmez; yalnizca yeni gelen noktalar eklenir. Zayif akilli tahtalarda (Chrome'un
+     * ekran kartini kullanamadigi Pardus tahtalari) tum tuvali her karede silip yeniden cizmek ve ekrana
+     * aktarmak kareleri geciktiriyordu. Yeni parcalar parmagin dokundugu noktalar arasinda duz cizilir
+     * (tahmin ya da uzatma yok); kalem kalkinca cizgi bugunku yumusak haliyle kalici tuvale gecer.
+     */
+    var topIncremental = false;
+
+    function canDrawIncrementally(now) {
+      if (!live.size || hoverEraser) return false;
+      var ids = new Set();
+      var ok = true;
+      live.forEach(function (c) {
+        if (c.type !== 'free' || c.s.tool !== 'PEN' || c.s.ephemeral || !liveSet.has(c.s.id) ||
+            !strokes.has(c.s.id) || !drawnLocally(c.s, now)) ok = false;
+        else ids.add(c.s.id);
+      });
+      if (!ok) return false;
+      liveSet.forEach(function (id) { if (!ids.has(id)) ok = false; });
+      return ok;
+    }
+
+    function drawNewSegments(c) {
+      var s = c.s;
+      var pts = s.points;
+      var n = pts.length;
+      var from = Math.max(1, c.drawnTo || 0);
+      c.drawnTo = n;
+      if (n < 2 || from >= n) return;
+      var bw = strokeBaseWidth(s);
+      tctx.lineCap = 'round';
+      tctx.lineJoin = 'round';
+      tctx.strokeStyle = s.colorHex || '#DC2626';
+      tctx.globalAlpha = 1;
+      var k;
+      if (s.varp) {
+        for (k = from; k < n; k++) {
+          tctx.lineWidth = Math.max(1.2, bw * clamp(((pts[k - 1].p || 1) + (pts[k].p || 1)) * 0.5, 0.22, 1.8));
+          tctx.beginPath();
+          tctx.moveTo(pts[k - 1].x * W, pts[k - 1].y * H);
+          tctx.lineTo(pts[k].x * W, pts[k].y * H);
+          tctx.stroke();
+        }
+      } else {
+        tctx.lineWidth = bw;
+        tctx.beginPath();
+        tctx.moveTo(pts[from - 1].x * W, pts[from - 1].y * H);
+        for (k = from; k < n; k++) tctx.lineTo(pts[k].x * W, pts[k].y * H);
+        tctx.stroke();
+      }
+    }
+
     function frame() {
       var now = performance.now();
       var more = false;
@@ -300,6 +382,23 @@
       if (baseDirty) redrawBase();
 
       tctx.setTransform(pxScale, 0, 0, pxScale, 0, 0);
+
+      if (topIncremental && canDrawIncrementally(now)) {
+        // Yalnizca yeni noktalar: tuval silinmez, ekrana yalnizca kucuk bir alan aktarilir.
+        live.forEach(function (c) { drawNewSegments(c); });
+        live.forEach(function (c) {
+          if (!c.snapChecked && state.smartShape && c.s.tool === 'PEN' && !c.s.ephemeral &&
+              now - c.holdSince >= SNAP_HOLD_MS) {
+            c.snapChecked = true;
+            trySnap(c);
+          }
+        });
+        var fxOn = deps.drawFx && deps.drawFx(tctx, W, H, now);
+        topIncremental = !fxOn && canDrawIncrementally(now);
+        requestAnimationFrame(frame);
+        return;
+      }
+
       tctx.clearRect(0, 0, W, H);
 
       // Ust tuval: suren, gecici ve devir bekleyen cizgiler.
@@ -352,7 +451,12 @@
         drawEraserCursor(hoverEraser.x, hoverEraser.y, hoverEraser.r);
       }
 
-      if (deps.drawFx && deps.drawFx(tctx, W, H, now)) more = true;
+      var fxActive = deps.drawFx && deps.drawFx(tctx, W, H, now);
+      if (fxActive) more = true;
+
+      // Tam cizimden sonra: yalnizca bu tahtanin kalem cizgileri suruyorsa sonraki karelerde parca parca cizilir.
+      topIncremental = !fxActive && canDrawIncrementally(now);
+      if (topIncremental) live.forEach(function (c) { c.drawnTo = c.s.points.length; });
 
       if (more) {
         requestAnimationFrame(frame);
@@ -456,6 +560,7 @@
       };
       if (c.fx) { c.fx.filter(p.x, c.lt); c.fy.filter(p.y, c.lt); }
       live.set(e.pointerId, c);
+      inkBusyStart();
       if (!send({
         type: 'stroke_start', id: s.id, author: 'BROWSER', tool: s.tool, colorHex: s.colorHex,
         normalizedWidth: s.normalizedWidth, ephemeral: s.ephemeral, layer: s.layer, kind: '',
@@ -540,7 +645,7 @@
       var c = live.get(e.pointerId);
       if (!c) return;
       live.delete(e.pointerId);
-      if (c.type === 'free') endFree(c);
+      if (c.type === 'free') { endFree(c); inkBusyStop(); }
       else if (c.type === 'shape') endShape(c);
       else if (c.type === 'erase') endErase(c);
       kick();
@@ -1113,6 +1218,7 @@
       // Boyut degismediyse hicbir sey yapma: bu islev canli yayinda saniyede birkac kez cagrilir.
       if (nw === W && nh === H && ns === pxScale) return;
       W = nw; H = nh; pxScale = ns;
+      topIncremental = false; // tuval boyutu degisince icerigi silinir: sonraki kare tam cizilir
       [top, base, deps.freezeCanvas].forEach(function (cv) {
         if (!cv) return;
         var w = Math.max(1, Math.round(W * pxScale)), h = Math.max(1, Math.round(H * pxScale));

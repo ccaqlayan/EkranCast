@@ -43,11 +43,37 @@ object BroadcastSessionHub {
   @Volatile
   private var lanServerStoppedForIdle = false
 
+  /** Tahta "yaziyorum" bildirimi bu sure (ms) yenilenmezse yazma bitti sayilir (baglanti kopmasina karsi). */
+  private const val BOARD_INKING_TIMEOUT_MS = 5_000L
+
+  /** Yazan tahtalar: istemci kimligi -> bildirimin gecerlilik bitisi (monoton saat, ms). */
+  private val inkingClients = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+  private val _isBoardInking = MutableStateFlow(false)
+
+  /** Bir tahtada kalem tahtaya degiyorken true: tablet goruntu kare hizini dusurur, tahta yazmaya oncelik verir. */
+  val isBoardInking: StateFlow<Boolean> = _isBoardInking.asStateFlow()
+
+  private fun nowMs(): Long = System.nanoTime() / 1_000_000L
+
+  fun setBoardInking(clientId: String, on: Boolean) {
+    if (on) inkingClients[clientId] = nowMs() + BOARD_INKING_TIMEOUT_MS else inkingClients.remove(clientId)
+    _isBoardInking.value = inkingClients.isNotEmpty()
+  }
+
+  private fun pruneExpiredInking() {
+    if (inkingClients.isEmpty()) return
+    val now = nowMs()
+    inkingClients.entries.removeIf { it.value < now }
+    _isBoardInking.value = inkingClients.isNotEmpty()
+  }
+
   init {
     hubScope.launch {
       while (isActive) {
         delay(500L)
         syncEngine.pruneExpiredEphemeralStrokes()
+        pruneExpiredInking()
       }
     }
   }
@@ -117,6 +143,18 @@ object BroadcastSessionHub {
 
   private val _streamQuality = MutableStateFlow(StreamQualityConfig())
   val streamQuality: StateFlow<StreamQualityConfig> = _streamQuality.asStateFlow()
+
+  /** Tahtada yazilirken goruntu bu kare hizina (fps) dusurulur; tahta islemcisi kaleme ayrilir. */
+  const val BOARD_INKING_FPS = 12
+
+  /** Kodlayiciya uygulanacak ayar: tahtada yazilirken kare hizi [BOARD_INKING_FPS] ile sinirlanir. */
+  fun effectiveStreamQuality(
+    config: StreamQualityConfig = _streamQuality.value,
+    inking: Boolean = _isBoardInking.value,
+  ): StreamQualityConfig {
+    val base = config.sanitized()
+    return if (inking && base.fps > BOARD_INKING_FPS) base.copy(fps = BOARD_INKING_FPS) else base
+  }
 
   private val _isAppInForeground = MutableStateFlow(true)
   val isAppInForeground: StateFlow<Boolean> = _isAppInForeground.asStateFlow()

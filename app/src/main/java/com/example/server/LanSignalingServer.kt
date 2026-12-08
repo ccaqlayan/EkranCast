@@ -245,6 +245,7 @@ class LanSignalingServer(
   fun unregisterViewer(clientId: String) {
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
+    BroadcastSessionHub.setBoardInking(clientId, false)
     if (removed != null) {
       removed.shutdown()
       BroadcastSessionHub.updateConnectedViewers(sessions.size)
@@ -596,6 +597,9 @@ class LanSignalingServer(
       }
       WsProtocolMessage.StopBroadcastRequest -> {
         BroadcastSessionHub.requestStopBroadcastFromRemote()
+      }
+      is WsProtocolMessage.InkBusy -> {
+        BroadcastSessionHub.setBoardInking(clientId, decoded.on)
       }
       else -> {
         syncEngine.applyIncomingClientMessage(clientId, decoded)

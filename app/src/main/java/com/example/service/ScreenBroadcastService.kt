@@ -39,6 +39,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -154,8 +155,12 @@ class ScreenBroadcastService : Service() {
     registerScreenStateReceiver()
 
     serviceScope.launch {
-      BroadcastSessionHub.streamQuality
-        .debounce(80L)
+      // Tahtada yazilirken kare hizi dusurulur, kalem kalkinca kullanicinin ayarina doner.
+      combine(BroadcastSessionHub.streamQuality, BroadcastSessionHub.isBoardInking) { config, inking ->
+        BroadcastSessionHub.effectiveStreamQuality(config, inking)
+      }
+        .distinctUntilChanged()
+        .debounce(40L)
         .collect { config ->
           webRtcEngine?.applyStreamQualityConfig(config)
         }

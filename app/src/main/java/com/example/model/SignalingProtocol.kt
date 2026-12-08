@@ -64,6 +64,8 @@ sealed interface WsProtocolMessage {
 
   /** Tabletteki yuzen sil dugmesi: tahta o an gosterdigi sayfayi temizler (Geri Al ile geri gelir). */
   data object BoardClearRequest : WsProtocolMessage
+  /** Tahta: kalem tahtaya degiyor (on=true) / kalkti (on=false). Tablet yazarken goruntu kare hizini dusurur. */
+  data class InkBusy(val on: Boolean) : WsProtocolMessage
   data class CanvasSnapshot(val strokes: List<AnnotationStroke>) : WsProtocolMessage
 
   // Remote Touch, Continuous Drag, Multi-Touch Pinch & System Navigation Messages
@@ -206,6 +208,10 @@ object SignalingProtocol {
       }
       WsProtocolMessage.BoardClearRequest -> {
         obj.put("type", "board_clear")
+      }
+      is WsProtocolMessage.InkBusy -> {
+        obj.put("type", "ink_busy")
+        obj.put("on", message.on)
       }
       is WsProtocolMessage.CanvasSnapshot -> {
         obj.put("type", "canvas_snapshot")
@@ -395,6 +401,7 @@ object SignalingProtocol {
         "stroke_undo" -> WsProtocolMessage.StrokeUndo
         "canvas_clear" -> WsProtocolMessage.CanvasClear
         "board_clear" -> WsProtocolMessage.BoardClearRequest
+        "ink_busy" -> WsProtocolMessage.InkBusy(obj.optBoolean("on", false))
         "canvas_snapshot" -> {
           val arr = obj.optJSONArray("strokes") ?: JSONArray()
           val list = ArrayList<AnnotationStroke>(arr.length())

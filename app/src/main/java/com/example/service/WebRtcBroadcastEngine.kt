@@ -283,7 +283,7 @@ class WebRtcBroadcastEngine(
     lastBaseCaptureHeight = baseH
     surfaceResizeFailedLogged = false
 
-    val initialQuality = BroadcastSessionHub.streamQuality.value.sanitized()
+    val initialQuality = BroadcastSessionHub.effectiveStreamQuality()
     val (initW, initH) = computeAlignedDimensions(initialQuality.resolutionScalePercent)
 
     val observer = AdaptiveCapturerObserver(
@@ -300,7 +300,7 @@ class WebRtcBroadcastEngine(
           runCatching {
             runOnEngine {
               if (!isStarted) return@runOnEngine
-              val cfg = BroadcastSessionHub.streamQuality.value.sanitized()
+              val cfg = BroadcastSessionHub.effectiveStreamQuality()
               for ((_, sender) in videoSenders) {
                 applyEncodingParametersToSender(sender, cfg, boostActive)
               }
@@ -342,7 +342,7 @@ class WebRtcBroadcastEngine(
         lastBaseCaptureWidth = baseW
         lastBaseCaptureHeight = baseH
 
-        val sanitized = BroadcastSessionHub.streamQuality.value.sanitized()
+        val sanitized = BroadcastSessionHub.effectiveStreamQuality()
         val (targetW, targetH) = computeAlignedDimensions(sanitized.resolutionScalePercent)
 
         val resizeSucceeded = resizeCaptureSurfaceSafely(baseW, baseH, sanitized.fps)
@@ -553,7 +553,7 @@ class WebRtcBroadcastEngine(
         }
         applyEncodingParametersToSender(
           sender = sender,
-          config = BroadcastSessionHub.streamQuality.value.sanitized(),
+          config = BroadcastSessionHub.effectiveStreamQuality(),
           staticDetailBoost = isStaticDetailBoostActive,
         )
 

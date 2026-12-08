@@ -564,4 +564,24 @@ class ExampleRobolectricTest {
       server.release()
     }
   }
+
+  @Test
+  fun boardInking_lowersFpsWhileWritingAndRestoresAfter() {
+    assertEquals("""{"type":"ink_busy","on":true}""", SignalingProtocol.encode(WsProtocolMessage.InkBusy(true)))
+    assertEquals(WsProtocolMessage.InkBusy(false), SignalingProtocol.decode("""{"type":"ink_busy","on":false}"""))
+
+    val cfg = com.example.model.StreamQualityConfig(resolutionScalePercent = 75, fps = 30, qualityPercent = 75)
+    assertEquals(BroadcastSessionHub.BOARD_INKING_FPS, BroadcastSessionHub.effectiveStreamQuality(cfg, inking = true).fps)
+    assertEquals(30, BroadcastSessionHub.effectiveStreamQuality(cfg, inking = false).fps)
+    // Kullanici zaten dusuk secmisse yukseltilmez.
+    assertEquals(10, BroadcastSessionHub.effectiveStreamQuality(cfg.copy(fps = 10), inking = true).fps)
+
+    // Iki tahta: biri birakinca digeri yazdigi surece dusuk kalir; kopan tahta durumu temizler.
+    BroadcastSessionHub.setBoardInking("t1", true)
+    BroadcastSessionHub.setBoardInking("t2", true)
+    BroadcastSessionHub.setBoardInking("t1", false)
+    assertTrue(BroadcastSessionHub.isBoardInking.value)
+    BroadcastSessionHub.lanServer.unregisterViewer("t2")
+    assertFalse(BroadcastSessionHub.isBoardInking.value)
+  }
 }
