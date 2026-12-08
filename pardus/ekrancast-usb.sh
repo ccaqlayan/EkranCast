@@ -176,12 +176,18 @@ run_daemon() {
             fail=0
             log "Baglandi: $serial -> tablet portu $port"
             notify "Tablet USB kabloyla bağlandı."
-            # Acik bir sayfa yoksa tarayiciyi ac (acik sekme kendiliginden yeniden baglanir).
-            sleep 4
-            body="$(health)"
-            if ! echo "$body" | grep -q '"usbViewers":[1-9]'; then
-              open_url "$PAGE_URL"
-            fi
+            # Acik bir sayfa yoksa tarayiciyi ac. Acik sekme kendiliginden yeniden baglanir; kablo cikinca Wi-Fi'ye
+            # gecmis sayfa da (EkranCast 1.0.31+) kablo takilinca buraya doner. Gecip baglanmasi birkac saniye
+            # surebilir: 10 sn boyunca saniyede bir bakilir, yeni pencere yalnizca hic sayfa yoksa acilir.
+            page_open=""
+            for _ in 1 2 3 4 5 6 7 8 9 10; do
+              sleep 1
+              if health | grep -q '"usbViewers":[1-9]'; then
+                page_open=1
+                break
+              fi
+            done
+            [ -z "$page_open" ] && open_url "$PAGE_URL"
           else
             if [ "$launched" != "$serial" ]; then
               launched="$serial"

@@ -30,6 +30,12 @@ KULLANIM
   Tableti takın > tahtada EkranCast sayfası açılır > tablette ilk seferde "İzin ver" deyin >
   tablette "Yayını Başlat". Sayfanın sağ üstünde "CANLI • USB kablo" yazar.
 
+TEK ADRES: caqlayan.com.tr/baglan (EkranCast 1.0.31 ve sonrası)
+  - Tahtada caqlayan.com.tr/baglan açın: tablet bu tahtaya kabloyla takılıysa sayfa kablodan (USB),
+    değilse Wi-Fi'den açılır. Listede "USB kablo ile takılı" yazar.
+  - Kablo çıkınca açık sayfa birkaç saniye içinde kendiliğinden Wi-Fi'ye geçer; kablo yeniden
+    takılınca aynı pencerede USB'ye döner. Tahtaya ilk dokunuşta yeniden tam ekran olur.
+
 SORUN GİDERME
   - Rapor "no permissions" diyorsa: Bu kullanıcının USB izni yok. BT sorumlusu bir kez
       sudo bash bt-usb-izni.sh
