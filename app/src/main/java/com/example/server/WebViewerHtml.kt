@@ -270,6 +270,33 @@ object WebViewerHtml {
       gap: 11px;
     }
     #qualityPanel.open { display: flex; }
+
+    #perfPanel {
+      position: fixed; top: 12px; left: 50%; transform: translateX(-50%);
+      width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto;
+      padding: 14px 18px; border-radius: 16px;
+      background: rgba(19, 26, 38, 0.97); border: 1px solid var(--border);
+      box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+      z-index: 45; display: none; flex-direction: column; gap: 10px;
+      color: var(--text); font-size: 15px;
+    }
+    #perfPanel.open { display: flex; }
+    #perfPanel.running { width: auto; padding: 8px 16px; }
+    #perfPanel .pf-title { font-weight: 700; font-size: 17px; }
+    #perfPanel .pf-text { color: var(--muted); line-height: 1.45; }
+    #perfPanel .pf-count { font-weight: 700; font-size: 20px; color: var(--primary); text-align: center; }
+    #perfPanel table { border-collapse: collapse; width: 100%; }
+    #perfPanel td { padding: 5px 6px; border-top: 1px solid var(--border); vertical-align: top; }
+    #perfPanel td:first-child { color: var(--muted); white-space: nowrap; }
+    #perfPanel td:last-child { font-family: monospace; font-size: 14px; }
+    #perfPanel .pf-bad { color: #F87171; font-weight: 700; }
+    #perfPanel .pf-ok { color: #34D399; font-weight: 700; }
+    #perfPanel .pf-btns { display: flex; gap: 8px; justify-content: flex-end; }
+    #perfPanel button {
+      padding: 9px 16px; border-radius: 10px; border: 1px solid var(--border);
+      background: rgba(28, 38, 56, 0.9); color: var(--text); font-size: 15px; font-weight: 600; cursor: pointer;
+    }
+    #perfPanel button.pf-primary { background: var(--primary); border-color: var(--primary); color: #00141A; }
     .q-row {
       display: flex; flex-direction: column; gap: 5px;
       font-size: 12px; color: var(--muted);
@@ -534,6 +561,8 @@ object WebViewerHtml {
         <input type="range" id="qQualityInput" min="30" max="100" step="5" value="75" />
       </div>
     </div>
+
+    <div id="perfPanel" role="dialog" aria-label="Performans ölçümü"></div>
 
     <div id="toastBanner"></div>
 
@@ -1431,6 +1460,181 @@ object WebViewerHtml {
 
       document.querySelectorAll('[data-tool]').forEach(btn => {
         btn.addEventListener('click', () => selectToolMode(btn.dataset.tool));
+      });
+
+      // ---- Performans olcumu: yalnizca okur; ayar degistirmez, bir yere gondermez. ----
+      const PERF_SECONDS = 10;
+      const perfPanel = document.getElementById('perfPanel');
+      let perfRun = null;
+
+      function perfEsc(s) {
+        return String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
+      }
+      function perfStats(arr) {
+        if (!arr || !arr.length) return null;
+        const a = arr.slice().sort((x, y) => x - y);
+        const q = p => a[Math.min(a.length - 1, Math.floor(p * a.length))];
+        return { n: a.length, med: q(0.5), p95: q(0.95), max: a[a.length - 1] };
+      }
+      function perfMs(v) { return v == null || !isFinite(v) ? '-' : (v < 10 ? v.toFixed(1) : Math.round(v)) + ' ms'; }
+      function perfTag(bad, text) { return '<span class="' + (bad ? 'pf-bad' : 'pf-ok') + '">' + perfEsc(text) + '</span>'; }
+
+      function perfGpuInfo() {
+        try {
+          const c = document.createElement('canvas');
+          const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+          if (!gl) return { renderer: 'WebGL yok', software: true };
+          const ext = gl.getExtension('WEBGL_debug_renderer_info');
+          const renderer = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+          const lose = gl.getExtension('WEBGL_lose_context');
+          if (lose) lose.loseContext();
+          const software = /swiftshader|llvmpipe|softpipe|software|basic render/i.test(String(renderer));
+          return { renderer: String(renderer), software: software };
+        } catch (_) {
+          return { renderer: 'okunamadı', software: null };
+        }
+      }
+
+      async function perfVideoSnapshot() {
+        const out = { t: performance.now() };
+        try {
+          if (pc) {
+            const rep = await pc.getStats();
+            rep.forEach(r => {
+              if (r.type === 'inbound-rtp' && (r.kind === 'video' || r.mediaType === 'video')) {
+                out.decoded = r.framesDecoded; out.dropped = r.framesDropped; out.received = r.framesReceived;
+                out.decodeTime = r.totalDecodeTime; out.w = r.frameWidth; out.h = r.frameHeight;
+                out.impl = r.decoderImplementation; out.powerEff = r.powerEfficientDecoder;
+                out.jbDelay = r.jitterBufferDelay; out.jbCount = r.jitterBufferEmittedCount;
+              }
+            });
+          }
+        } catch (_) {}
+        try {
+          const vq = video.getVideoPlaybackQuality ? video.getVideoPlaybackQuality() : null;
+          if (vq) { out.vqTotal = vq.totalVideoFrames; out.vqDropped = vq.droppedVideoFrames; }
+        } catch (_) {}
+        return out;
+      }
+
+      function perfRenderIntro() {
+        perfPanel.className = 'open';
+        perfPanel.innerHTML =
+          '<div class="pf-title">Performans ölçümü</div>' +
+          '<div class="pf-text">Başlat\'a basın, sonra ' + PERF_SECONDS + ' saniye tahtaya her zamanki gibi yazı yazın. ' +
+          'Kalem normal çalışır. Bitince çıkan tablonun fotoğrafını gönderin. Hiçbir ayar değişmez.</div>' +
+          '<div class="pf-btns"><button id="perfCloseBtn">Kapat</button><button id="perfStartBtn" class="pf-primary">Başlat</button></div>';
+        document.getElementById('perfCloseBtn').onclick = perfClose;
+        document.getElementById('perfStartBtn').onclick = perfBegin;
+      }
+
+      function perfClose() {
+        if (perfRun) { perfRun.stopped = true; ink.perfStop(); perfRun = null; }
+        perfPanel.className = '';
+        perfPanel.innerHTML = '';
+      }
+
+      async function perfBegin() {
+        if (currentTool === 'TOUCH') selectToolMode('DRAW');
+        const run = { stopped: false, intervals: [], last: 0, gpu: perfGpuInfo() };
+        perfRun = run;
+        run.v0 = await perfVideoSnapshot();
+        ink.perfStart();
+        run.t0 = performance.now();
+        perfPanel.className = 'open running';
+        perfPanel.innerHTML = '<div class="pf-count" id="perfCount">Yazın… ' + PERF_SECONDS + '</div>';
+        const tick = (now) => {
+          if (run.stopped) return;
+          if (run.last) run.intervals.push(now - run.last);
+          run.last = now;
+          const left = Math.ceil(PERF_SECONDS - (now - run.t0) / 1000);
+          const el = document.getElementById('perfCount');
+          if (el) el.textContent = 'Yazın… ' + Math.max(0, left);
+          if (now - run.t0 >= PERF_SECONDS * 1000) { perfFinish(run); return; }
+          requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }
+
+      async function perfFinish(run) {
+        run.stopped = true;
+        const ip = ink.perfStop();
+        const v1 = await perfVideoSnapshot();
+        if (perfRun !== run) return;
+        perfRun = null;
+        perfRenderResult(run, ip, run.v0, v1);
+      }
+
+      function perfRenderResult(run, ip, v0, v1) {
+        const rows = [];
+        const row = (k, v) => rows.push('<tr><td>' + perfEsc(k) + '</td><td>' + v + '</td></tr>');
+        const gpu = run.gpu;
+        row('Grafik', gpu.software == null ? perfEsc(gpu.renderer)
+          : perfTag(gpu.software, gpu.software ? 'YAZILIM (ekran kartı kullanılmıyor)' : 'Ekran kartı') + '<br>' + perfEsc(gpu.renderer));
+
+        const iv = perfStats(run.intervals);
+        if (iv) {
+          const hz = 1000 / iv.med;
+          const longN = run.intervals.filter(x => x > iv.med * 1.7).length;
+          const pct = 100 * longN / run.intervals.length;
+          row('Ekran yenileme', Math.round(hz) + ' kare/sn · en uzun ' + perfMs(iv.max) + ' · takılan ' +
+            perfTag(pct > 5, longN + ' kare (%' + pct.toFixed(1) + ')'));
+        }
+        const wk = ip && perfStats(ip.work);
+        row('Kalem çizim işi (kare başına)', wk
+          ? 'orta ' + perfMs(wk.med) + ' · %95 ' + perfTag(wk.p95 > 8, perfMs(wk.p95)) + ' · en kötü ' + perfMs(wk.max)
+          : 'ölçülmedi (yazı yazılmadı)');
+        const lt = ip && perfStats(ip.lat);
+        row('Dokunmadan çizime (tahta içi)', lt
+          ? 'orta ' + perfTag(lt.med > 25, perfMs(lt.med)) + ' · %95 ' + perfMs(lt.p95) + ' · en kötü ' + perfMs(lt.max) +
+            '<br><span class="pf-text">+ ekrana yansıması yaklaşık 1–2 kare</span>'
+          : '-');
+        if (ip) {
+          const types = Object.keys(ip.ev).map(k => k + ' ' + ip.ev[k]).join(', ') || '-';
+          const rate = ip.activeMs > 200 ? Math.round(ip.coalesced * 1000 / ip.activeMs) : null;
+          const perMove = ip.moves ? (ip.coalesced / ip.moves).toFixed(1) : '-';
+          row('Dokunma olayları', perfEsc(types) + '<br>' + (rate != null ? rate + ' nokta/sn' : '-') +
+            ' · olay başına ' + perMove + ' nokta · ham olay: ' + (ip.rawUpdate ? 'var' : 'yok'));
+          const cv = ip.canvas;
+          row('Tuval', cv.w + '×' + cv.h + ' piksel (' + Math.round(cv.cssW) + '×' + Math.round(cv.cssH) + ' × ' + cv.scale.toFixed(2) + ')');
+        }
+
+        if (v0 && v1 && v1.decoded != null && v0.decoded != null) {
+          const sec = Math.max(0.5, (v1.t - v0.t) / 1000);
+          const nDec = v1.decoded - v0.decoded;
+          const fps = nDec / sec;
+          const drop = (v1.dropped || 0) - (v0.dropped || 0);
+          const decMs = nDec > 0 && v1.decodeTime != null ? 1000 * (v1.decodeTime - v0.decodeTime) / nDec : null;
+          const jb = v1.jbCount && v0.jbCount != null && v1.jbCount > v0.jbCount
+            ? 1000 * (v1.jbDelay - v0.jbDelay) / (v1.jbCount - v0.jbCount) : null;
+          const hw = v1.powerEff === true ? 'donanım' : v1.powerEff === false ? 'YAZILIM' : '?';
+          row('Video', fps.toFixed(1) + ' kare/sn · düşen ' + perfTag(drop > 3, String(drop)) + ' · çözme ' +
+            perfTag(decMs != null && decMs > 15, perfMs(decMs)) + '<br>' + (v1.w || '?') + '×' + (v1.h || '?') +
+            ' · çözücü ' + perfTag(hw === 'YAZILIM', hw) + ' (' + perfEsc(v1.impl || '?') + ') · tampon ' + perfMs(jb));
+        } else {
+          row('Video', 'görüntü yok / ölçülemedi');
+        }
+        if (v1 && v1.vqTotal != null && v0 && v0.vqTotal != null) {
+          row('Oynatıcı', 'gösterilen ' + (v1.vqTotal - v0.vqTotal) + ' · atlanan ' + (v1.vqDropped - v0.vqDropped));
+        }
+        const chromeVer = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
+        row('Cihaz', 'Chrome ' + chromeVer + ' · ' + (navigator.hardwareConcurrency || '?') + ' çekirdek · ' +
+          (navigator.deviceMemory ? navigator.deviceMemory + ' GB · ' : '') + 'ekran ' + screen.width + '×' + screen.height +
+          ' × ' + (window.devicePixelRatio || 1) + (window.isSecureContext ? ' · güvenli' : ' · http'));
+
+        perfPanel.className = 'open';
+        perfPanel.innerHTML =
+          '<div class="pf-title">Performans ölçümü – sonuç</div>' +
+          '<table>' + rows.join('') + '</table>' +
+          '<div class="pf-text">Bu ekranın fotoğrafını çekip gönderin.</div>' +
+          '<div class="pf-btns"><button id="perfCloseBtn">Kapat</button><button id="perfAgainBtn" class="pf-primary">Tekrar Ölç</button></div>';
+        document.getElementById('perfCloseBtn').onclick = perfClose;
+        document.getElementById('perfAgainBtn').onclick = perfBegin;
+      }
+
+      document.getElementById('btnPerfTest').addEventListener('click', () => {
+        ink.closePopovers();
+        perfRenderIntro();
       });
 
       document.getElementById('btnNavBack').addEventListener('click', () => {

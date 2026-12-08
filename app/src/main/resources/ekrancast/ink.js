@@ -375,7 +375,37 @@
       }
     }
 
+    // Performans olcumu (yalnizca "Performans olcumu" paneli calisirken dolu; cizimi degistirmez).
+    var perf = null;
+    function perfStart() {
+      perf = { t0: performance.now(), work: [], lat: [], pend: [], ev: {}, moves: 0, coalesced: 0, activeMs: 0, lastMove: 0 };
+    }
+    function perfStop() {
+      var p = perf;
+      perf = null;
+      if (!p) return null;
+      return {
+        durationMs: performance.now() - p.t0, work: p.work, lat: p.lat, ev: p.ev,
+        moves: p.moves, coalesced: p.coalesced, activeMs: p.activeMs, rawUpdate: hasRawUpdate,
+        canvas: { w: top.width, h: top.height, cssW: W, cssH: H, scale: pxScale }
+      };
+    }
+
     function frame() {
+      if (!perf) { frameBody(); return; }
+      var t = performance.now();
+      frameBody();
+      if (!perf) return;
+      var e = performance.now();
+      perf.work.push(e - t);
+      for (var i = 0; i < perf.pend.length; i++) {
+        var d = e - perf.pend[i];
+        if (d >= 0 && d < 2000) perf.lat.push(d);
+      }
+      perf.pend.length = 0;
+    }
+
+    function frameBody() {
       var now = performance.now();
       var more = false;
 
@@ -629,6 +659,15 @@
         var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
         if (!evs || !evs.length) evs = [e];
         for (var i = 0; i < evs.length; i++) addFreePoint(c, evs[i]);
+        if (perf) {
+          perf.moves++;
+          perf.coalesced += evs.length;
+          perf.ev[e.pointerType || '?'] = (perf.ev[e.pointerType || '?'] || 0) + 1;
+          var mt = e.timeStamp || performance.now();
+          if (perf.lastMove && mt - perf.lastMove < 150) perf.activeMs += mt - perf.lastMove;
+          perf.lastMove = mt;
+          for (var j = 0; j < evs.length; j++) if (evs[j].timeStamp > 0) perf.pend.push(evs[j].timeStamp);
+        }
       } else if (c.type === 'shape') {
         if (!c.fixed) c.b = evPx(e);
       } else if (c.type === 'erase') {
@@ -1635,6 +1674,8 @@
       refreshUi: updateUi,
       closePopovers: closePopovers,
       isBusy: function () { return live.size > 0; },
+      perfStart: perfStart,
+      perfStop: perfStop,
       debugState: function () {
         return { mirror: mirrorOn, baseDraws: baseDraws, strokes: strokes.size, live: live.size, liveSet: liveSet.size, mode: mode, page: pageIdx, pages: pages.length, undo: undoStack.length, redo: redoStack.length, tool: state.tool };
       }
