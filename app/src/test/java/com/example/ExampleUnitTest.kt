@@ -198,6 +198,22 @@ class ExampleUnitTest {
     assertTrue(payloadJson.contains("\"port\":8080"))
     assertTrue(!payloadJson.contains("\"port\":\"8080\""))
     assertTrue(payloadJson.contains("\"surum\":1"))
+    assertTrue(!payloadJson.contains("\"usb\""))
+
+    // USB kablo: duyuruda "usb":true (site tahtayi localhost'a yonlendirir); takili degilse alan hic yok.
+    val usbDuyur = com.example.data.CloudBridgeClient.buildDuyurPayload(
+      gizli = gizli1, ad = "Tablet", ip = "192.168.1.150", port = 8080, usb = true,
+    )
+    assertTrue(usbDuyur.contains("\"port\":8080,\"usb\":true,\"surum\":1}"))
+    val wifiDuyur = com.example.data.CloudBridgeClient.buildDuyurPayload(
+      gizli = gizli1, ad = "Tablet", ip = "192.168.1.150", port = 8080,
+    )
+    assertTrue(wifiDuyur.contains("\"port\":8080,\"surum\":1}") && !wifiDuyur.contains("usb"))
+
+    // Izleme sayfasi: kablo cikinca Wi-Fi'ye gecer, kablo takilinca geri doner
+    val html = com.example.server.WebViewerHtml.buildHtml()
+    assertTrue(html.contains("case 'lan_address'") && html.contains("case 'usb_host'"))
+    assertTrue(html.contains("usbConnectionLost()"))
   }
 
   @Test

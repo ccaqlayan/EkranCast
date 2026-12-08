@@ -68,12 +68,36 @@ object BroadcastSessionHub {
     _isBoardInking.value = inkingClients.isNotEmpty()
   }
 
+  /**
+   * USB kablo: bilgisayardaki EkranCast USB programi (Windows / Pardus) bagliyken /health'i adb
+   * yonlendirmesi uzerinden (yerel adresten) saniyede bir yoklar. Son yoklamadan bu sure gecince kablo cikmis sayilir.
+   */
+  const val USB_HOST_TIMEOUT_MS = 5_000L
+
+  @Volatile private var usbHostSeenUntilMs = 0L
+
+  private val _isUsbHostAttached = MutableStateFlow(false)
+
+  /** Tablet USB kabloyla EkranCast USB programi calisan bir bilgisayara takiliyken true. */
+  val isUsbHostAttached: StateFlow<Boolean> = _isUsbHostAttached.asStateFlow()
+
+  /** Yerel adresten (adb yonlendirmesi) bir istek geldi. */
+  fun noteUsbHostSeen() {
+    usbHostSeenUntilMs = nowMs() + USB_HOST_TIMEOUT_MS
+    _isUsbHostAttached.value = true
+  }
+
+  private fun pruneUsbHost() {
+    if (_isUsbHostAttached.value && nowMs() > usbHostSeenUntilMs) _isUsbHostAttached.value = false
+  }
+
   init {
     hubScope.launch {
       while (isActive) {
         delay(500L)
         syncEngine.pruneExpiredEphemeralStrokes()
         pruneExpiredInking()
+        pruneUsbHost()
       }
     }
   }

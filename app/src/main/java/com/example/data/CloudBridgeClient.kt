@@ -309,6 +309,7 @@ class CloudBridgeClient(
       ad = effectiveTabletName(),
       ip = ip,
       port = port,
+      usb = BroadcastSessionHub.isUsbHostAttached.value,
     )
 
     val outcome = try {
@@ -638,15 +639,17 @@ class CloudBridgeClient(
       val ip: String?,
       val port: Int,
       val ad: String,
+      val usb: Boolean,
     )
 
-    // Observe changes to IP, Port, App foreground/broadcast state, and user settings
+    // Observe changes to IP, Port, App foreground/broadcast state, USB cable and user settings
     scope.launch {
       combine(
         BroadcastSessionHub.broadcastState,
         BroadcastSessionHub.isAppInForeground,
         _uiState,
-      ) { bState, inForeground, bridgeUi ->
+        BroadcastSessionHub.isUsbHostAttached,
+      ) { bState, inForeground, bridgeUi, usb ->
         val isBroadcastActive = bState.status == BroadcastStatus.LIVE ||
           bState.status == BroadcastStatus.STARTING ||
           bState.status == BroadcastStatus.PAUSED
@@ -662,6 +665,7 @@ class CloudBridgeClient(
           ip = bState.localIp,
           port = bState.port,
           ad = bridgeUi.tabletName.trim().ifEmpty { defaultDeviceTabletName() }.take(MAX_TABLET_NAME_LENGTH),
+          usb = usb,
         )
       }
         .distinctUntilChanged()
@@ -688,6 +692,7 @@ class CloudBridgeClient(
         val ip = bState.localIp?.trim()
         val port = bState.port
         val ad = effectiveTabletName()
+        val usb = BroadcastSessionHub.isUsbHostAttached.value
 
         val shouldAnnounce = bridgeUi.rememberBoardsEnabled &&
           isServerUp &&
@@ -707,7 +712,7 @@ class CloudBridgeClient(
         }
 
         wasActive = true
-        val currentKey = "$ip:$port:$ad"
+        val currentKey = "$ip:$port:$ad:$usb"
         val now = System.currentTimeMillis()
         val recentlyPairedSameTarget = (currentKey == lastAnnouncedKey || lastAnnouncedKey == null) &&
           now < skipImmediateAnnounceUntilMs
@@ -718,6 +723,7 @@ class CloudBridgeClient(
             ad = ad,
             ip = ip!!,
             port = port,
+            usb = usb,
           )
           lastAnnouncedKey = currentKey
           nextDelaySeconds = delaySec
@@ -744,6 +750,7 @@ class CloudBridgeClient(
     ad: String,
     ip: String,
     port: Int,
+    usb: Boolean,
   ): Int {
     return try {
       val body = buildDuyurPayload(
@@ -751,6 +758,7 @@ class CloudBridgeClient(
         ad = ad,
         ip = ip,
         port = port,
+        usb = usb,
       )
       val outcome = postJson("duyur", body)
       if (outcome.statusCode in 200..299 && outcome.body.optBoolean("tamam", false)) {
@@ -1085,6 +1093,7 @@ class CloudBridgeClient(
       ad: String,
       ip: String,
       port: Int,
+      usb: Boolean = false,
     ): String {
       val safeAd = ad.trim().ifEmpty { defaultDeviceTabletName() }.take(MAX_TABLET_NAME_LENGTH)
       return buildString {
@@ -1094,6 +1103,7 @@ class CloudBridgeClient(
         append("\"ad\":\"").append(escapeJsonString(safeAd)).append("\",")
         append("\"ip\":\"").append(escapeJsonString(ip.trim())).append("\",")
         append("\"port\":").append(port).append(',')
+        if (usb) append("\"usb\":true,")
         append("\"surum\":1")
         append('}')
       }
@@ -1104,6 +1114,7 @@ class CloudBridgeClient(
       ad: String,
       ip: String,
       port: Int,
+      usb: Boolean = false,
     ): String {
       val safeAd = ad.trim().ifEmpty { defaultDeviceTabletName() }.take(MAX_TABLET_NAME_LENGTH)
       return buildString {
@@ -1112,6 +1123,8 @@ class CloudBridgeClient(
         append("\"ad\":\"").append(escapeJsonString(safeAd)).append("\",")
         append("\"ip\":\"").append(escapeJsonString(ip.trim())).append("\",")
         append("\"port\":").append(port).append(',')
+        // Tablet USB kabloyla EkranCast USB programi calisan bir bilgisayara takili: tahta localhost'a yonlenir.
+        if (usb) append("\"usb\":true,")
         append("\"surum\":1")
         append('}')
       }

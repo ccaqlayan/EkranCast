@@ -185,6 +185,7 @@ class LanSignalingServer(
   private var audioStatusJob: Job? = null
   private var tabletScreenJob: Job? = null
   private var inkMirrorJob: Job? = null
+  private var usbHostJob: Job? = null
 
   /** Tablette onaylanan tarayicilara verilen jetonlar; uygulama sureci boyunca gecerli. */
   private val approvedTokens: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -343,6 +344,8 @@ class LanSignalingServer(
 
         get("/health") {
           call.response.headers.append("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+          // Yerel adresten yoklama = bilgisayardaki EkranCast USB programi (adb yonlendirmesi): kablo takili.
+          if (isLoopbackAddress(call.request.local.remoteAddress)) BroadcastSessionHub.noteUsbHostSeen()
           val statusName = BroadcastSessionHub.broadcastState.value.status.name
           call.respondText(
             text = """{"status":"ok","app":"ekrancast","broadcastStatus":"$statusName","viewers":${sessions.size},""" +
@@ -374,6 +377,10 @@ class LanSignalingServer(
           registerViewer(ktorSession)
           val viaUsb = isLoopbackAddress(call.request.local.remoteAddress)
           if (viaUsb) usbViewerCount.incrementAndGet()
+          sessions[clientId]?.let { outbox ->
+            outbox.offer(usbHostMessage(BroadcastSessionHub.isUsbHostAttached.value))
+            if (viaUsb) lanAddressMessage()?.let { outbox.offer(it) }
+          }
 
           try {
             for (frame in incoming) {
@@ -713,6 +720,27 @@ class LanSignalingServer(
         broadcastEncoded(SignalingProtocol.encode(WsProtocolMessage.TabletScreenState(on = screenOn)))
       }
     }
+
+    usbHostJob?.cancel()
+    usbHostJob = serverScope.launch {
+      BroadcastSessionHub.isUsbHostAttached.collect { on -> broadcastEncoded(usbHostMessage(on)) }
+    }
+  }
+
+  /**
+   * Kablo durumu: Wi-Fi'ye gecmis (USB'den gelen) sayfa, kablo yeniden takilinca localhost'a doner.
+   */
+  private fun usbHostMessage(on: Boolean): String = """{"type":"usb_host","on":$on}"""
+
+  /**
+   * USB sayfasina tabletin Wi-Fi adresi ve erisim anahtari: kablo cikinca sayfa onay sormadan Wi-Fi'ye gecer.
+   * Yalnizca zaten yetkili (anahtarla ya da tablette onaylanmis) yerel izleyiciye gider.
+   */
+  private fun lanAddressMessage(): String? {
+    val ip = BroadcastSessionHub.broadcastState.value.localIp?.trim()
+    val key = accessKeyProvider()
+    if (ip.isNullOrEmpty() || key.isNullOrEmpty() || !LAN_IPV4.matches(ip) || !HEX_KEY.matches(key)) return null
+    return """{"type":"lan_address","ip":"$ip","port":$boundPort,"key":"$key"}"""
   }
 
   fun sendToSession(clientId: String, message: WsProtocolMessage) {
@@ -739,6 +767,8 @@ class LanSignalingServer(
     audioStatusJob = null
     tabletScreenJob?.cancel()
     tabletScreenJob = null
+    usbHostJob?.cancel()
+    usbHostJob = null
     inkMirrorJob?.cancel()
     inkMirrorJob = null
     for ((_, outbox) in sessions) {
@@ -796,6 +826,9 @@ class LanSignalingServer(
     /** Tabletin kendisinden (adb forward ile USB kablodan) gelen baglanti mi? */
     internal fun isLoopbackAddress(address: String): Boolean =
       address == "127.0.0.1" || address == "::1" || address == "0:0:0:0:0:0:0:1" || address.startsWith("127.")
+
+    private val LAN_IPV4 = Regex("""^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$""")
+    private val HEX_KEY = Regex("""^[0-9a-f]{32}$""")
   }
 }
 

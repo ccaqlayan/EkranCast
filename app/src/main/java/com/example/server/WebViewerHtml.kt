@@ -2257,6 +2257,14 @@ object WebViewerHtml {
             applyBroadcastStatusUi(currentBroadcastStatus);
             break;
           }
+          case 'lan_address': {
+            usbLanFallbackSet(msg);
+            break;
+          }
+          case 'usb_host': {
+            if (msg.on === true) usbReturnFromWifi();
+            break;
+          }
           case 'canvas_snapshot':
           case 'stroke_start':
           case 'stroke_point':
@@ -2486,6 +2494,7 @@ object WebViewerHtml {
           if (subtitle) subtitle.textContent = 'Tablette EkranCast uygulamasının açık olduğundan emin olun.';
           if (hint) hint.classList.remove('visible');
           if (pingTimer) clearInterval(pingTimer);
+          usbConnectionLost();
           setTimeout(connectWebSocket, 1500);
         };
       }
@@ -2521,6 +2530,74 @@ object WebViewerHtml {
         }
         GESTURE_EVENTS.forEach((type) => document.addEventListener(type, enterFullscreen, true));
       })();
+
+      // USB kablo <-> Wi-Fi: tek pencerede kalinir.
+      //  - USB (localhost) sayfasi: tablet Wi-Fi adresini ve anahtari bildirir. Kablo cikinca (ya da bilgisayardaki
+      //    program kapaninca) baglanti birkac saniye gelmezse tabletin Wi-Fi adresi yoklanir ve oraya gecilir
+      //    ("usb=1" isaretiyle). localhost'tan yerel aga istek tarayicida izin sormaz.
+      //  - Bu isaretle acilan Wi-Fi sayfasi: tablet "kablo yeniden takili" deyince localhost'a geri doner.
+      //    Bilgisayardaki program acik sayfa gordugu icin yeni pencere acmaz.
+      // Isaret adres cubugundan silinmeden once okunmali (buildWsUrl adresi temizler).
+      const USB_PAGE_BASE = 'http://localhost:38080/';
+      const USB_RETURN_KEY = 'ekrancast_usb_gecis';
+      const USB_FALLBACK_AFTER_MS = 3500;
+      let usbCameFromCable = false;
+      let usbLanFallback = null;
+      let usbLostAt = 0;
+      let usbLanProbing = false;
+      let usbNavigating = false;
+      (function readUsbReturnMarker() {
+        if (window.EKRANCAST_WS_URL || IS_LOCALHOST) return;
+        if (/(?:^#|&)usb=1/.test(location.hash || '')) {
+          try { sessionStorage.setItem(USB_RETURN_KEY, '1'); } catch (_) {}
+        }
+        try { usbCameFromCable = sessionStorage.getItem(USB_RETURN_KEY) === '1'; } catch (_) {}
+      })();
+
+      function usbLanFallbackSet(msg) {
+        if (!IS_LOCALHOST || window.EKRANCAST_WS_URL) return;
+        const ip = String(msg.ip || '');
+        const port = Number(msg.port);
+        const key = String(msg.key || '');
+        if (!/^\d{1,3}(\.\d{1,3}){3}/.test(ip) || !(port >= 1024 && port <= 65535) || !/^[0-9a-f]{32}/.test(key)) return;
+        usbLanFallback = { base: 'http://' + ip + ':' + port + '/', key: key };
+      }
+
+      function usbAccessKey() {
+        try { return sessionStorage.getItem(ACCESS_KEY_KEY); } catch (_) { return null; }
+      }
+
+      function usbNavigate(url) {
+        if (usbNavigating) return;
+        usbNavigating = true;
+        showAuthOverlay(url.indexOf(USB_PAGE_BASE) === 0 ? 'USB kabloya geçiliyor…' : 'Kablo çıktı, Wi‑Fi\'ye geçiliyor…',
+          'Görüntü birazdan gelir.', true);
+        location.replace(url);
+      }
+
+      // Wi-Fi sayfasi (kablodan gelmis): kablo yeniden takildi.
+      function usbReturnFromWifi() {
+        if (IS_LOCALHOST || !usbCameFromCable || window.EKRANCAST_WS_URL) return;
+        const key = usbAccessKey();
+        usbNavigate(USB_PAGE_BASE + '#' + (key ? 'a=' + key + '&' : '') + 'tam=1');
+      }
+
+      // USB sayfasi: baglanti koptukca (ws.onclose) cagrilir.
+      function usbConnectionLost() {
+        if (!IS_LOCALHOST || !usbLanFallback || usbNavigating || window.EKRANCAST_WS_URL) return;
+        if (!usbLostAt) usbLostAt = Date.now();
+        if (Date.now() - usbLostAt < USB_FALLBACK_AFTER_MS || usbLanProbing) return;
+        usbLanProbing = true;
+        const target = usbLanFallback;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 2500);
+        fetch(target.base + 'health', { mode: 'no-cors', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+          .then(() => {
+            usbNavigate(target.base + '#a=' + target.key + '&tam=1&usb=1');
+          })
+          .catch(() => {})
+          .then(() => { clearTimeout(timer); usbLanProbing = false; });
+      }
 
       // Sagdaki panel (baglanti bilgileri ve ayarlar) gizli baslar; kenardaki "Menu" dugmesiyle acilir.
       // Cift dokunus korumasi ilk "Menu" dokunusunu engellemesin diye sayac sifirlanir.
