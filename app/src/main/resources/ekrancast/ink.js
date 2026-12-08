@@ -19,13 +19,6 @@
   var MAX_CANVAS_PIXELS = 2560 * 1440;
   var MAX_ACTIVE_POINTERS = 10;
   var MIN_POINT_DIST_PX = 1.2;
-  var TOUCH_FILTER_MIN_CUTOFF = 5.0;
-  var TOUCH_FILTER_BETA = 0.12;
-  /** Cizgi ucunun tahmin edilen konuma uzatilabilecegi en buyuk uzaklik (px) ve tahminin gecerlilik suresi (ms). */
-  var PREDICT_MAX_PX = 16;
-  var PREDICT_MAX_AGE_MS = 34;
-  /** Tahmin yonu ile son hareket yonu arasindaki en buyuk aci (cos 0.8 ~ 37 derece). */
-  var PREDICT_MIN_COS = 0.8;
   var NET_FLUSH_MS = 40;
   var ERASE_FLUSH_MS = 120;
   var PALM_CONTACT_PX = 120;
@@ -343,7 +336,6 @@
       live.forEach(function (c) {
         more = true;
         if (c.type === 'free') {
-          drawLiveTip(c, now);
           if (!c.snapChecked && state.smartShape && c.s.tool === 'PEN' && !c.s.ephemeral &&
               now - c.holdSince >= SNAP_HOLD_MS) {
             c.snapChecked = true;
@@ -367,28 +359,6 @@
       } else {
         loopRunning = false;
       }
-    }
-
-    /**
-     * Yazarken cizginin ucu: son kaydedilen noktadan parmagin/kalemin gercek konumuna, oradan da Chrome'un tahmin
-     * ettigi konuma kadar gecici olarak uzatilir (yalnizca ust tuvalde, her karede yeniden). Dokunmatik suzgecin
-     * ve ekrana cikisin gecikmesi gorunmez; kayitli cizgi ve tablete giden noktalar degismez.
-     * Fosforlu kalemde yapilmaz: yari saydam ust uste binince koyu leke birakir.
-     */
-    function drawLiveTip(c, now) {
-      var s = c.s;
-      if (s.tool !== 'PEN' || !s.points.length || !drawnLocally(s, now)) return;
-      var last = s.points[s.points.length - 1];
-      var tipPts = [last];
-      if (c.tip) tipPts.push({ x: c.tip.x / W, y: c.tip.y / H, p: last.p });
-      if (c.pred && now - c.predAt <= PREDICT_MAX_AGE_MS) tipPts.push({ x: c.pred.x / W, y: c.pred.y / H, p: last.p });
-      if (tipPts.length < 2) return;
-      var endPt = tipPts[tipPts.length - 1];
-      if (Math.abs(endPt.x - last.x) * W + Math.abs(endPt.y - last.y) * H < 0.8) return;
-      drawStroke(tctx, {
-        points: tipPts, tool: 'PEN', kind: 'poly', colorHex: s.colorHex, author: s.author,
-        normalizedWidth: s.normalizedWidth * (s.varp ? (last.p || 1) : 1), varp: false
-      }, s.ephemeral ? ephemeralFactor(s, now) : 1);
     }
 
     function drawEraserCursor(x, y, r) {
@@ -478,11 +448,10 @@
       var c = {
         type: 'free', pointerType: e.pointerType, s: s,
         // Fare ve kalem titremez: suzulmez (gecikme olmaz). Kizilotesi/kapasitif dokunmada hafif suzgec.
-        // (5.0, 0.12): olcumde gecikme eski (2.4, 0.04) ayarin yarisi; durgun titreme yine bastiriliyor.
-        fx: e.pointerType === 'touch' ? new OneEuro(TOUCH_FILTER_MIN_CUTOFF, TOUCH_FILTER_BETA) : null,
-        fy: e.pointerType === 'touch' ? new OneEuro(TOUCH_FILTER_MIN_CUTOFF, TOUCH_FILTER_BETA) : null,
+        fx: e.pointerType === 'touch' ? new OneEuro(2.4, 0.04) : null,
+        fy: e.pointerType === 'touch' ? new OneEuro(2.4, 0.04) : null,
         lx: p.x, ly: p.y, lt: e.timeStamp || now, vp: 1,
-        pending: [], tip: p, pred: null, predAt: 0,
+        pending: [], tip: p,
         pathLen: 0, holdX: p.x, holdY: p.y, holdSince: now, snapChecked: false
       };
       if (c.fx) { c.fx.filter(p.x, c.lt); c.fy.filter(p.y, c.lt); }
@@ -538,32 +507,6 @@
       scheduleNetFlush();
     }
 
-    /**
-     * Chrome'un tahmin ettigi bir sonraki kalem konumu (getPredictedEvents). Cizgi ucu her karede gecici olarak
-     * oraya uzatilir; bir sonraki karede gercek nokta gelir. Ekrana cikis gecikmesini (1-2 kare) gozden gizler.
-     */
-    function notePrediction(c, e) {
-      // Yalnizca dokunmatik (akilli tahta): fare ve kalem zaten gecikmesiz; tahmin onlarda cizgiyi imlecin
-      // onune tasiyor ve donuslerde yanlis yone sapiyordu.
-      if (c.pointerType !== 'touch') { c.pred = null; return; }
-      var preds = e.getPredictedEvents ? e.getPredictedEvents() : null;
-      if (!preds || !preds.length) { c.pred = null; return; }
-      var last = preds[preds.length - 1];
-      var pp = evPx(last);
-      var tip = c.tip || pp;
-      var dx = pp.x - tip.x, dy = pp.y - tip.y;
-      var dist = Math.hypot(dx, dy);
-      // Tahmin, son hareketin yonunden sapiyorsa (donus, durma) kullanilmaz: cizgi yana tasmasin.
-      var mx = tip.x - c.lx, my = tip.y - c.ly;
-      var mlen = Math.hypot(mx, my);
-      if (dist > 0.5 && (mlen < 0.5 || (dx * mx + dy * my) / (dist * mlen) < PREDICT_MIN_COS)) { c.pred = null; return; }
-      if (dist > PREDICT_MAX_PX) {
-        pp = { x: tip.x + dx * PREDICT_MAX_PX / dist, y: tip.y + dy * PREDICT_MAX_PX / dist };
-      }
-      c.pred = pp;
-      c.predAt = performance.now();
-    }
-
     function pointerMove(e, fromRaw) {
       var c = live.get(e.pointerId);
       if (!c) {
@@ -577,12 +520,10 @@
       }
       if (c.type === 'free') {
         // pointerrawupdate destekleniyorsa serbest cizim noktalarini yalnizca oradan al (cift nokta olmasin).
-        // Tahmin edilen konum ise yalnizca normal pointermove'da gelir (pointerrawupdate'te bos).
-        if (hasRawUpdate && !fromRaw) { notePrediction(c, e); return; }
+        if (hasRawUpdate && !fromRaw) return;
         var evs = e.getCoalescedEvents ? e.getCoalescedEvents() : null;
         if (!evs || !evs.length) evs = [e];
         for (var i = 0; i < evs.length; i++) addFreePoint(c, evs[i]);
-        if (!fromRaw) notePrediction(c, e);
       } else if (c.type === 'shape') {
         if (!c.fixed) c.b = evPx(e);
       } else if (c.type === 'erase') {
