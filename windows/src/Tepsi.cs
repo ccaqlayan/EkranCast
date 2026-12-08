@@ -1,0 +1,322 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace EkranCastUsb
+{
+    /// <summary>Saat yanındaki (bildirim alanı) simge ve menüsü.</summary>
+    class Tepsi : ApplicationContext
+    {
+        [DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr handle);
+
+        readonly UsbIzleyici izleyici = new UsbIzleyici();
+        readonly ConcurrentQueue<string> bildirimler = new ConcurrentQueue<string>();
+        readonly NotifyIcon simge;
+        readonly ContextMenuStrip menu;
+        readonly ToolStripMenuItem durumOgesi;
+        readonly ToolStripMenuItem kioskOgesi;
+        readonly ToolStripMenuItem otomatikOgesi;
+        readonly ToolStripMenuItem surucuOgesi;
+        readonly System.Windows.Forms.Timer zamanlayici;
+        readonly EventWaitHandle acOlayi;
+        readonly EventWaitHandle cikisOlayi;
+        volatile bool acIstendi;
+        volatile bool cikisIstendi;
+        bool kapandi;
+        Durum gosterilenDurum = (Durum)(-1);
+        string gosterilenAciklama;
+        Icon gecerliSimge;
+        IntPtr gecerliTutamac = IntPtr.Zero;
+        DateTime sonBalon = DateTime.MinValue;
+
+        public Tepsi(bool acilistaSayfaAc, bool kuruldu)
+        {
+            menu = new ContextMenuStrip();
+            durumOgesi = new ToolStripMenuItem("Başlatılıyor…");
+            durumOgesi.Enabled = false;
+            menu.Items.Add(durumOgesi);
+            menu.Items.Add(new ToolStripSeparator());
+
+            var acOgesi = new ToolStripMenuItem("EkranCast'i aç", null, delegate { SayfaAc(); });
+            acOgesi.Font = new Font(acOgesi.Font, FontStyle.Bold);
+            menu.Items.Add(acOgesi);
+            surucuOgesi = new ToolStripMenuItem("USB sürücüsü sayfasını aç", null, delegate { SurucuSayfasiniAc(); });
+            surucuOgesi.Visible = false;
+            menu.Items.Add(surucuOgesi);
+            menu.Items.Add(new ToolStripSeparator());
+
+            menu.Items.Add(new ToolStripMenuItem("Uygunluk denemesi", null, delegate { DenemeYap(); }));
+            menu.Items.Add(new ToolStripMenuItem("Kayıt dosyasını aç", null, delegate { KayitAc(); }));
+            kioskOgesi = new ToolStripMenuItem("Tam ekran aç (kiosk; çıkış Alt+F4)", null, delegate
+            {
+                Ayarlar.Kiosk = !Ayarlar.Kiosk;
+                kioskOgesi.Checked = Ayarlar.Kiosk;
+            });
+            kioskOgesi.Checked = Ayarlar.Kiosk;
+            menu.Items.Add(kioskOgesi);
+            otomatikOgesi = new ToolStripMenuItem("Windows açılınca başlat", null, delegate
+            {
+                Kurulum.OtomatikBaslat = !Kurulum.OtomatikBaslat;
+                otomatikOgesi.Checked = Kurulum.OtomatikBaslat;
+            });
+            otomatikOgesi.Checked = Kurulum.OtomatikBaslat;
+            otomatikOgesi.Visible = Kurulum.KurulumdanCalisiyor;
+            menu.Items.Add(otomatikOgesi);
+            menu.Items.Add(new ToolStripSeparator());
+
+            if (Kurulum.KurulumdanCalisiyor)
+            {
+                menu.Items.Add(new ToolStripMenuItem("Kaldır…", null, delegate { KaldirmayiBaslat(); }));
+            }
+            menu.Items.Add(new ToolStripMenuItem("Çıkış", null, delegate { Cik(); }));
+
+            simge = new NotifyIcon();
+            simge.ContextMenuStrip = menu;
+            simge.Text = "EkranCast USB";
+            simge.MouseUp += delegate(object s, MouseEventArgs e)
+            {
+                if (e.Button == MouseButtons.Left) MenuyuGoster();
+            };
+            simge.DoubleClick += delegate { SayfaAc(); };
+            SimgeyiGuncelle();
+            simge.Visible = true;
+
+            acOlayi = new EventWaitHandle(false, EventResetMode.AutoReset, Sabitler.AcOlayiAdi);
+            cikisOlayi = new EventWaitHandle(false, EventResetMode.AutoReset, Sabitler.CikisOlayiAdi);
+            var dinleyici = new Thread(OlaylariDinle);
+            dinleyici.IsBackground = true;
+            dinleyici.Name = "OlayDinleyici";
+            dinleyici.Start();
+
+            izleyici.Bildirim += delegate(string metin) { bildirimler.Enqueue(metin); };
+            izleyici.Baslat();
+
+            zamanlayici = new System.Windows.Forms.Timer();
+            zamanlayici.Interval = 400;
+            zamanlayici.Tick += delegate { Guncelle(); };
+            zamanlayici.Start();
+
+            if (kuruldu)
+            {
+                bildirimler.Enqueue("Kurulum tamamlandı. Tablet USB kabloyla takılınca EkranCast sayfası kendiliğinden açılır.");
+            }
+            if (acilistaSayfaAc) SayfaAc();
+        }
+
+        void OlaylariDinle()
+        {
+            var tutamaclar = new WaitHandle[] { acOlayi, cikisOlayi };
+            while (true)
+            {
+                int i = WaitHandle.WaitAny(tutamaclar);
+                if (i == 0)
+                {
+                    acIstendi = true;
+                }
+                else
+                {
+                    cikisIstendi = true;
+                    return;
+                }
+            }
+        }
+
+        void Guncelle()
+        {
+            if (cikisIstendi)
+            {
+                Cik();
+                return;
+            }
+            if (acIstendi)
+            {
+                acIstendi = false;
+                SayfaAc();
+            }
+            string metin;
+            if ((DateTime.Now - sonBalon).TotalSeconds >= 3 && bildirimler.TryDequeue(out metin))
+            {
+                sonBalon = DateTime.Now;
+                simge.ShowBalloonTip(6000, "EkranCast USB", metin, ToolTipIcon.Info);
+            }
+            SimgeyiGuncelle();
+        }
+
+        void SimgeyiGuncelle()
+        {
+            Durum d = izleyici.Durum;
+            string a = izleyici.Aciklama;
+            if (d == gosterilenDurum && a == gosterilenAciklama) return;
+            gosterilenDurum = d;
+            gosterilenAciklama = a;
+
+            durumOgesi.Text = a;
+            surucuOgesi.Visible = d == Durum.SurucuGerekli;
+            string ipucu = "EkranCast USB\n" + a;
+            simge.Text = ipucu.Length > 63 ? ipucu.Substring(0, 62) + "…" : ipucu;
+
+            Icon eski = gecerliSimge;
+            IntPtr eskiTutamac = gecerliTutamac;
+            gecerliSimge = NoktaliSimge(DurumRengi(d), out gecerliTutamac);
+            simge.Icon = gecerliSimge;
+            if (eski != null) eski.Dispose();
+            if (eskiTutamac != IntPtr.Zero) DestroyIcon(eskiTutamac);
+        }
+
+        public static Color DurumRengi(Durum d)
+        {
+            switch (d)
+            {
+                case Durum.Bagli:
+                    return Color.FromArgb(34, 197, 94); // yeşil
+                case Durum.TabletBekleniyor:
+                case Durum.Basliyor:
+                case Durum.AdbHazirlaniyor:
+                case Durum.TabletBaglaniyor:
+                case Durum.UygulamaAciliyor:
+                    return Color.FromArgb(148, 163, 184); // gri
+                default:
+                    return Color.FromArgb(250, 204, 21); // sarı: kullanıcının bir şey yapması gerekiyor
+            }
+        }
+
+        /// <summary>Uygulama simgesi + sağ altta durum rengi nokta.</summary>
+        public static Icon NoktaliSimge(Color renk, out IntPtr tutamac)
+        {
+            int b = Math.Max(16, SystemInformation.SmallIconSize.Width);
+            using (var bmp = new Bitmap(b, b))
+            {
+                using (Graphics g = Graphics.FromImage(bmp))
+                {
+                    g.SmoothingMode = SmoothingMode.AntiAlias;
+                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.Clear(Color.Transparent);
+                    using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("ekrancast.png"))
+                    {
+                        if (s != null)
+                        {
+                            using (Image resim = Image.FromStream(s)) g.DrawImage(resim, 0, 0, b, b);
+                        }
+                        else
+                        {
+                            using (var f = new SolidBrush(Color.FromArgb(0, 229, 255))) g.FillRectangle(f, 0, 0, b, b);
+                        }
+                    }
+                    float r = b * 0.5f;
+                    float kenar = Math.Max(1f, b / 12f);
+                    var daire = new RectangleF(b - r - 0.5f, b - r - 0.5f, r, r);
+                    using (var f = new SolidBrush(renk)) g.FillEllipse(f, daire);
+                    using (var k = new Pen(Color.FromArgb(15, 23, 42), kenar)) g.DrawEllipse(k, daire);
+                }
+                tutamac = bmp.GetHicon();
+                return Icon.FromHandle(tutamac);
+            }
+        }
+
+        void MenuyuGoster()
+        {
+            try
+            {
+                MethodInfo m = typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic);
+                if (m != null) m.Invoke(simge, null);
+            }
+            catch
+            {
+            }
+        }
+
+        void SayfaAc()
+        {
+            if (izleyici.Bagli) Tarayici.SayfayiAc();
+            else Tarayici.BeklemeSayfasiniAc();
+        }
+
+        void SurucuSayfasiniAc()
+        {
+            try
+            {
+                Process.Start(Surucu.SurucuSayfasi(izleyici.SurucuSaticisi));
+            }
+            catch (Exception e)
+            {
+                Kayit.Yaz("Sürücü sayfası açılamadı: " + e.Message);
+            }
+        }
+
+        void KayitAc()
+        {
+            try
+            {
+                Kayit.Yaz("Kayıt dosyası açıldı");
+                Process.Start("notepad.exe", "\"" + Kayit.Dosya + "\"");
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(e.Message, "EkranCast USB");
+            }
+        }
+
+        void DenemeYap()
+        {
+            bildirimler.Enqueue("Uygunluk denemesi yapılıyor… Rapor Not Defteri'nde açılacak.");
+            var t = new Thread(delegate()
+            {
+                try
+                {
+                    string yol = Deneme.Calistir(true);
+                    Process.Start("notepad.exe", "\"" + yol + "\"");
+                }
+                catch (Exception e)
+                {
+                    Kayit.Yaz("Deneme başarısız: " + e);
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+        }
+
+        void KaldirmayiBaslat()
+        {
+            // Kaldırma ayrı süreçte: bu kopyaya "kapan" der, kapanınca dosyaları siler.
+            try
+            {
+                Process.Start(Application.ExecutablePath, "--kaldir");
+            }
+            catch (Exception e)
+            {
+                MessageBox.Show(e.Message, "EkranCast USB");
+            }
+        }
+
+        void Cik()
+        {
+            if (kapandi) return;
+            kapandi = true;
+            zamanlayici.Stop();
+            simge.Visible = false;
+            izleyici.Durdur();
+            ExitThread();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                simge.Dispose();
+                menu.Dispose();
+                zamanlayici.Dispose();
+                if (gecerliSimge != null) gecerliSimge.Dispose();
+                if (gecerliTutamac != IntPtr.Zero) DestroyIcon(gecerliTutamac);
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

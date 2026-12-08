@@ -1,0 +1,63 @@
+EkranCast USB – Tableti USB kabloyla tahtaya bağlama (Windows 10 / 11)
+=======================================================================
+
+Ne işe yarar?
+  Tablet, tahtanın ya da bilgisayarın USB girişine kabloyla takılınca EkranCast görüntüsü, kalem ve
+  dokunma Wi-Fi yerine kablodan gider. Gecikme azalır, görüntü daha nettir, ağ gerekmez; tablet bu
+  sırada şarj da olur. Tahtadaki kalem araç çubuğu aynen kullanılır.
+
+TABLETTE BİR KEZ YAPILACAKLAR
+  1. Ayarlar > Tablet hakkında > Yazılım bilgileri > "Yapım numarası"na 7 kez dokunun
+     (Geliştirici seçenekleri açılır).
+  2. Ayarlar > Geliştirici seçenekleri > "USB hata ayıklama"yı açın.
+     (EkranCast > Ayarlar > "USB kablo ile bağlan" bölümünde de bu ayara giden düğme var.)
+  3. Samsung: Ayarlar > Güvenlik ve gizlilik > "Otomatik Engelleyici" kapalı olmalı
+     (açıkken USB bağlantısını engeller).
+  4. Tableti bilgisayara ilk taktığınızda çıkan "USB hata ayıklamaya izin verilsin mi?" sorusunda
+     "Bu bilgisayardan her zaman izin ver"i işaretleyip "İzin ver"e dokunun.
+
+KURULUM (her bilgisayarda bir kez, yönetici yetkisi gerekmez)
+  1. "EkranCast USB" klasörünü bilgisayarda kalıcı bir yere kopyalayın (ör. Belgeler).
+     Flaş bellekten ya da zip'in içinden çalıştırmayın; program bulunduğu klasörde kalır.
+  2. Oradaki "EkranCastUSB.exe" dosyasını çift tıklayın > "Kur (önerilen)".
+  - Windows "Windows bilgisayarınızı korudu" derse: "Ek bilgi" > "Yine de çalıştır"
+    (program imzasız olduğu için çıkar; yalnızca ilk açılışta).
+  - Kurulum yalnızca kısayol ekler: masaüstü, Başlat menüsü ve Başlangıç klasörü.
+    adb, kayıt ve raporlar %LOCALAPPDATA%\EkranCastUSB klasöründe durur.
+  - Windows açılınca saat yanında simge olarak çalışır; tablet takılınca EkranCast sayfası
+    kendiliğinden açılır. Tablette EkranCast kapalıysa kendiliğinden açılır.
+  - Güncelleme: simgeden "Çıkış" > yeni EkranCastUSB.exe'yi eskisinin üzerine kopyalayın > açın.
+  - BT sorumlusu için sessiz kurulum: EkranCastUSB.exe --kur   Sessiz kaldırma: EkranCastUSB.exe --kaldir --sessiz
+  - İlk açılışta Google'ın resmi "platform-tools" paketinden adb indirilir (internet gerekir).
+    İnternetsiz bilgisayar için: platform-tools klasörünü (adb.exe, AdbWinApi.dll, AdbWinUsbApi.dll)
+    EkranCastUSB.exe'nin yanına koyup öyle kurun.
+
+ÖNCE DENEMEK İSTERSENİZ (kurmadan)
+  EkranCastUSB.exe > "Kurmadan dene". Program tableti görüp göremediğini dener, raporu Not Defteri'nde
+  açar; her şey yolundaysa EkranCast sayfası da açılır. Raporun fotoğrafını gönderin.
+  Kurulduktan sonra da simgenin menüsünde "Uygunluk denemesi" var.
+
+KULLANIM
+  Tableti takın > tahtada EkranCast sayfası açılır > tablette ilk seferde "İzin ver" deyin >
+  tablette "Yayını Başlat". Sayfanın sağ üstünde "CANLI • USB kablo" yazar.
+
+SAAT YANINDAKİ SİMGE
+  Gri nokta: tablet bekleniyor.  Sarı nokta: sizin bir şey yapmanız gerekiyor (simgenin üzerine gelin).
+  Yeşil nokta: bağlı.  Çift tıklama: EkranCast sayfasını açar.
+  Menü: EkranCast'i aç, Uygunluk denemesi, Kayıt dosyasını aç, Tam ekran (kiosk), Windows açılınca
+  başlat, Kaldır, Çıkış.
+
+SORUN GİDERME
+  - "USB sürücüsü gerekli": Windows tableti görüyor ama sürücüsü yok. Simgenin menüsünden
+    "USB sürücüsü sayfasını aç" > Samsung USB sürücüsünü indirip kurun (bir kez, yönetici yetkisi ister).
+  - "Tablette USB hata ayıklama iznini onaylayın": tablette çıkan soruyu onaylayın.
+  - "Tablet takılı ama görünmüyor": USB hata ayıklama açık, Otomatik Engelleyici kapalı mı?
+    Kabloyu çıkarıp takın.
+  - Tablet hiç görünmüyorsa: veri aktarabilen bir kablo kullanın, başka USB girişini deneyin.
+  - CastSlate programı da açıksa ikisi aynı anda aynı tableti kullanamaz; birini kapatın.
+  - USB görüntüsü Chrome ya da Edge ister. Başka tarayıcıda sayfa Wi-Fi görüntüsüne döner.
+
+KALDIRMA
+  Simgenin menüsünden "Kaldır…" ya da Ayarlar > Uygulamalar > "EkranCast USB" > Kaldır.
+  Kısayollar, ayarlar, indirilen adb ve kayıtlar silinir; başka hiçbir şeye dokunulmaz.
+  Program klasörünü isterseniz sonra elle silebilirsiniz.
