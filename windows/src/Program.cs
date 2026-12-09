@@ -36,7 +36,11 @@ namespace EkranCastUsb
         public const string CikisOlayiAdi = "Local\\EkranCastUSB.Cikis";
         public const string AyarAnahtari = @"Software\EkranCastUSB";
 
-        public static string SayfaAdresi { get { return "http://localhost:" + YerelPort + "/#tam=1"; } }
+        // Tahta kimliği ve hatırlanan tabletler (&t=…&h=…) eklenir: USB ve kablosuz aynı tahtayı aynı kimlikle tanıtır.
+        public static string SayfaAdresi
+        {
+            get { return "http://localhost:" + YerelPort + "/#tam=1" + (Kablosuz.Ornek != null ? Kablosuz.Ornek.TahtaEki() : ""); }
+        }
         public static string SaglikAdresi { get { return "http://127.0.0.1:" + YerelPort + "/health"; } }
     }
 

@@ -146,6 +146,11 @@ class CloudBridgeClient(
     ForgetQueue.load(appContext)
     BoardDirectory.load(appContext)
     ForgetQueue.onChanged = { flushForgetRequests() }
+    com.example.server.DesktopDiscovery.init(appContext)
+    com.example.server.DesktopPairing.identityProvider = {
+      com.example.server.DesktopPairing.Identity(getOrCreateGizli(), effectiveTabletName())
+    }
+    com.example.server.DesktopPairing.previousSecretsProvider = { previousSecrets() }
     startLifecycleAndAnnouncementMonitor()
     startBridgeWebSocketMonitor()
   }
@@ -174,6 +179,21 @@ class CloudBridgeClient(
    */
   fun lanAccessKey(): String = deriveLanAccessKey(getOrCreateGizli())
 
+  /**
+   * Sifirlamadan once kullanilan gizliler (en cok 5, en yeni once). Tahtadaki kablosuz program eski kaydi
+   * sorunca tablet bunlarla imzali "eski" yaniti verir, program da kaydi siler.
+   */
+  fun previousSecrets(): List<String> {
+    val raw = prefs.getString(KEY_PREVIOUS_GIZLI, null) ?: return emptyList()
+    return raw.split(',').filter { isValidGizliHex(it) }
+  }
+
+  private fun rememberPreviousSecret(gizli: String) {
+    if (!isValidGizliHex(gizli)) return
+    val list = (listOf(gizli) + previousSecrets()).distinct().take(5)
+    prefs.edit().putString(KEY_PREVIOUS_GIZLI, list.joinToString(",")).apply()
+  }
+
   /** Sitenin ve kablosuz tahta programinin bu tableti tanidigi kimlik (site `turet` ile ayni). */
   fun tabletKimlik(): String = deriveKimlik(getOrCreateGizli())
 
@@ -187,20 +207,25 @@ class CloudBridgeClient(
     }
   }
 
+  @Volatile
+  private var lastForgetSendMs = 0L
+
   private fun sendForgetRequestsBlocking() {
     val pending = ForgetQueue.active()
     if (pending.isEmpty()) return
-    val current = getOrCreateGizli()
-    for ((gizli, group) in pending.groupBy { it.gizli ?: current }) {
-      if (!isValidGizliHex(gizli)) continue
-      val istekler = JSONArray()
-      for ((board, items) in group.groupBy { it.boardId }.entries.take(20)) {
-        istekler.put(JSONObject().put("tahta", board).put("k", JSONArray(items.map { it.shortId }.distinct().take(20))))
-      }
-      val body = JSONObject().put("gizli", gizli).put("istekler", istekler).toString()
+    lastForgetSendMs = System.currentTimeMillis()
+    for (body in buildForgetBodies(pending, getOrCreateGizli())) {
       val outcome = postJson("unut", body)
-      AppLog.i("kopru", "tahta kayit silme istegi gonderildi (${group.size}) · HTTP ${outcome.statusCode}")
+      AppLog.i("kopru", "tahta kayit silme istegi gonderildi · HTTP ${outcome.statusCode}")
+      if (outcome.statusCode == 429) break
     }
+  }
+
+  /** Duyuru sonrasi yeniden gonderim seyrek yapilir; yeni Sil istegi (onChanged) hemen gider. */
+  private fun maybeResendForgetRequests() {
+    if (ForgetQueue.items.value.isEmpty()) return
+    if (System.currentTimeMillis() - lastForgetSendMs < FORGET_RESEND_MS) return
+    runCatching { sendForgetRequestsBlocking() }
   }
 
   private fun loadSavedTabletName(): String {
@@ -250,11 +275,12 @@ class CloudBridgeClient(
   fun resetRememberedBoards(onComplete: (() -> Unit)? = null) {
     scope.launch {
       val oldSecret = getOrCreateGizli()
+      rememberPreviousSecret(oldSecret)
       runCatching { sendAyrilBlocking(oldSecret) }
       // Tahtalardaki eski kayit, silme dugmesi olmadigi icin kendiliginden gitmez: eski gizliyle silme istegi birakilir.
       val oldShort = deriveKimlik(oldSecret).take(12)
       for (board in BoardDirectory.known.value.values) {
-        if (board.tablets.isEmpty() || board.tablets.any { it.shortId == oldShort }) {
+        if (board.tablets.any { it.shortId == oldShort } || (board.tablets.isEmpty() && board.lastRoute == BoardRoute.SITE)) {
           ForgetQueue.add(board.id, oldShort, gizli = oldSecret)
         }
       }
@@ -816,7 +842,7 @@ class CloudBridgeClient(
       val outcome = postJson("duyur", body)
       if (outcome.statusCode in 200..299 && outcome.body.optBoolean("tamam", false)) {
         noteBridgeRequest(outcome.body)
-        if (ForgetQueue.items.value.isNotEmpty()) runCatching { sendForgetRequestsBlocking() }
+        maybeResendForgetRequests()
         isDuyurOk = true
         hasDuyurFailed = false
         lastDuyurError = null
@@ -974,6 +1000,35 @@ class CloudBridgeClient(
       return sb.substring(0, 32)
     }
 
+    private const val FORGET_RESEND_MS = 10 * 60 * 1000L
+    private const val KEY_PREVIOUS_GIZLI = "onceki_gizliler"
+
+    /**
+     * Silme isteklerinin govdeleri: gizli basina, en yeni istek once, govde basina en cok 20 tahta (site siniri);
+     * fazlasi ayri govdelere bolunur, hicbiri atlanmaz.
+     */
+    internal fun buildForgetBodies(pending: List<ForgetRequest>, currentGizli: String): List<String> {
+      val out = ArrayList<String>()
+      val byGizli = LinkedHashMap<String, MutableList<ForgetRequest>>()
+      for (r in pending.sortedByDescending { it.createdMs }) {
+        byGizli.getOrPut(r.gizli ?: currentGizli) { ArrayList() }.add(r)
+      }
+      for ((gizli, group) in byGizli) {
+        if (!isValidGizliHex(gizli)) continue
+        val boards = LinkedHashMap<String, MutableList<String>>()
+        for (r in group) {
+          val ks = boards.getOrPut(r.boardId) { ArrayList() }
+          if (r.shortId !in ks && ks.size < 20) ks.add(r.shortId)
+        }
+        for (chunk in boards.entries.chunked(20)) {
+          val istekler = JSONArray()
+          for ((board, ks) in chunk) istekler.put(JSONObject().put("tahta", board).put("k", JSONArray(ks)))
+          out += JSONObject().put("gizli", gizli).put("istekler", istekler).toString()
+        }
+      }
+      return out
+    }
+
     fun isValidGizliHex(value: String?): Boolean {
       return value != null && GIZLI_HEX_REGEX.matches(value)
     }
@@ -1017,6 +1072,8 @@ class CloudBridgeClient(
     fun isValidPairingInput(raw: String?): Boolean {
       if (raw.isNullOrBlank()) return false
       val trimmed = raw.trim()
+      // Tahtadaki EkranCast programinin karekodu ya da 8 haneli kodu (siteye gerek yok)
+      if (com.example.server.DesktopPairing.isDesktopInput(trimmed)) return true
       if (trimmed.contains("caqlayan.com.tr/baglan", ignoreCase = true)) {
         return true
       }

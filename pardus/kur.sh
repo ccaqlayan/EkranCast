@@ -9,7 +9,7 @@ AUTOSTART="$HOME/.config/autostart"
 
 echo "EkranCast USB kuruluyor: $DEST"
 mkdir -p "$DEST" "$APPS" "$AUTOSTART"
-for f in ekrancast-usb.sh deneme.sh bekle.html ekrancast.png kaldir.sh bt-usb-izni.sh BENIOKU.txt; do
+for f in ekrancast-usb.sh ekrancast-kablosuz.py baglan.html qr.js deneme.sh bekle.html ekrancast.png kaldir.sh bt-usb-izni.sh BENIOKU.txt; do
   if [ -f "$SRC/$f" ]; then cp -f "$SRC/$f" "$DEST/"; fi
 done
 chmod +x "$DEST/ekrancast-usb.sh" "$DEST/deneme.sh" "$DEST/kaldir.sh" "$DEST/bt-usb-izni.sh" 2>/dev/null || true
@@ -28,7 +28,7 @@ cat > "$APPS/ekrancast-usb.desktop" <<EOF
 [Desktop Entry]
 Type=Application
 Name=EkranCast USB
-Comment=Tableti USB kabloyla tahtaya bağla
+Comment=Tableti USB kabloyla ya da kablosuz (karekodla) tahtaya bağla
 Exec="$DEST/ekrancast-usb.sh"
 Icon=$DEST/ekrancast.png
 Terminal=false
@@ -73,6 +73,7 @@ nohup "$DEST/ekrancast-usb.sh" --arka >/dev/null 2>&1 &
 echo
 echo "Kurulum tamam."
 echo "- Kablo takılınca EkranCast sayfası kendiliğinden açılır (oturum açılınca arka planda çalışır)."
+echo "- Kablosuz: Masaüstü/Menü > EkranCast USB > karekodu tabletle okutun (python3 gerekir)."
 echo "- Elle açmak için: Masaüstü/Menü > EkranCast USB"
 echo "- Sorun olursa: Menü > EkranCast USB Denemesi (rapor yazar)"
 echo "- Kaldırmak için: bash \"$DEST/kaldir.sh\""

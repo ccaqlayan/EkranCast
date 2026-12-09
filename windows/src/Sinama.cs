@@ -19,6 +19,74 @@ namespace EkranCastUsb
             if (!kosul) hata++;
         }
 
+        static void KablosuzSinamalari()
+        {
+            // JSON
+            var n = Json.Nesne("{\"a\":\"Öğ\\u00e7\\\"x\",\"b\":[1,2.5,true,null],\"c\":{}}");
+            Bekle(n != null && Json.Metin(n, "a") == "Öğç\"x" && Json.Dizi(n, "b").Count == 4 && Json.Mantik(n, "x") == false, "JSON okuma");
+            Bekle(Json.Nesne("{bozuk") == null && Json.Nesne("[1]") == null, "JSON bozuk girdi");
+            var y = new Dictionary<string, object>();
+            y["k"] = "a\"<b>";
+            y["s"] = 8080;
+            y["d"] = new List<object> { true, null };
+            string yj = Json.Yaz(y);
+            Bekle(yj == "{\"k\":\"a\\\"\\u003cb\\u003e\",\"s\":8080,\"d\":[true,null]}" && Json.Metin(Json.Nesne(yj), "k") == "a\"<b>", "JSON yazma: " + yj);
+
+            // HMAC (RFC 4231, 2. sınama) ve tabletle ortak imza metni
+            Bekle(Kablosuz.Imza("Jefe", "what do ya want for nothing?") == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843", "HMAC-SHA256");
+            string km = Kablosuz.KimMetni("abababababababababababababababab", "0123456789abcdef0123456789abcdef", "72f5f1616572461b06ed97184b8db5c4",
+                "192.168.1.182", 8080, false, new List<string> { "aaaaaaaaaaaa" }, "Öğretmen Tableti");
+            Bekle(km == "ekrancast-kim|abababababababababababababababab|0123456789abcdef0123456789abcdef|72f5f1616572461b06ed97184b8db5c4|192.168.1.182|8080|0|aaaaaaaaaaaa|Öğretmen Tableti", "imza metni (tabletle aynı)");
+            // Tabletin bu metin + anahtar 17c2ddae9a40a0367de545e359313861 icin urettigi imza (DesktopPairingTest ile ayni)
+            Bekle(Kablosuz.Imza("17c2ddae9a40a0367de545e359313861", km) == "0afddb02543c0f00ac87123a2090314d6b085d5850a1d35372acaecf68459bb7", "imza (tabletle aynı)");
+
+            string kod = Kablosuz.RastgeleRakam(8);
+            Bekle(kod.Length == 8 && System.Text.RegularExpressions.Regex.IsMatch(kod, "^[0-9]{8}$"), "8 haneli kod");
+
+            // Yerel sunucu: ayrıştırma ve izin
+            byte[] b = Encoding.ASCII.GetBytes("POST /api/baglan HTTP/1.1\r\nHost: 127.0.0.1:38081\r\nX-EkranCast: 1\r\nContent-Length: 9\r\n\r\n{\"k\":\"x\"}");
+            int g;
+            YerelSunucu.Istek ist = YerelSunucu.Ayristir(b, b.Length, out g);
+            Bekle(ist != null && ist.Yontem == "POST" && ist.Yol == "/api/baglan" && ist.Govde == "{\"k\":\"x\"}" && YerelSunucu.Izinli(ist), "yerel sunucu: POST ayrıştırma");
+            Bekle(YerelSunucu.Ayristir(b, b.Length - 3, out g) == null && g == b.Length, "yerel sunucu: gövde eksik");
+            byte[] kotu = Encoding.ASCII.GetBytes("POST /api/baglan HTTP/1.1\r\nHost: 127.0.0.1:38081\r\nContent-Length: 2\r\n\r\n{}");
+            Bekle(!YerelSunucu.Izinli(YerelSunucu.Ayristir(kotu, kotu.Length, out g)), "yerel sunucu: özel başlıksız POST reddedilir");
+            byte[] baskaHost = Encoding.ASCII.GetBytes("GET /api/durum HTTP/1.1\r\nHost: kotu.example:38081\r\n\r\n");
+            Bekle(!YerelSunucu.Izinli(YerelSunucu.Ayristir(baskaHost, baskaHost.Length, out g)), "yerel sunucu: başka Host reddedilir");
+
+            // Tablet listesi ve adres eki
+            string gecici = Path.Combine(Path.GetTempPath(), "ekrancast-sinama-" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                var k = new Kablosuz(gecici);
+                string ek = k.TahtaEki();
+                Bekle(System.Text.RegularExpressions.Regex.IsMatch(ek, "^&t=[0-9a-f]{32}$"), "tahta kimliği üretildi: " + ek);
+                var k2 = new Kablosuz(gecici);
+                Bekle(k2.Tahta == k.Tahta, "tahta kimliği kalıcı");
+                Bekle(Kablosuz.YerelAdresler().Count <= 3, "yerel adresler");
+                var d = k.Durum();
+                k.Durdur();
+                Bekle(d.ContainsKey("tabletler") && d.ContainsKey("eslesme"), "durum yanıtı");
+                k.EslesmeBaslat();
+                var e = k.Durum()["eslesme"] as Dictionary<string, object>;
+                k.Durdur();
+                Bekle(e != null && ((string)e["qr"]).StartsWith("ekrancast:tahta?k=" + (string)e["kod"]), "eşleşme karekodu: " + (e == null ? "" : (string)e["qr"]));
+            }
+            finally
+            {
+                try { File.Delete(gecici); } catch { }
+            }
+
+            foreach (string ad in new[] { "baglan.html", "qr.js" })
+            {
+                using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(ad))
+                {
+                    string icerik = s == null ? "" : new StreamReader(s, Encoding.UTF8).ReadToEnd();
+                    Bekle(icerik.Length > 1000, "gömülü " + ad);
+                }
+            }
+        }
+
         public static int Calistir(string cikti)
         {
             hata = 0;
@@ -74,7 +142,8 @@ namespace EkranCastUsb
                 Bekle(html.Contains("localhost:38080"), "gömülü bekleme sayfası");
             }
             Bekle(Assembly.GetExecutingAssembly().GetManifestResourceStream("ekrancast.png") != null, "gömülü simge resmi");
-            Bekle(Sabitler.SayfaAdresi == "http://localhost:38080/#tam=1", "sayfa adresi");
+            Bekle(Sabitler.SayfaAdresi.StartsWith("http://localhost:38080/#tam=1"), "sayfa adresi");
+            KablosuzSinamalari();
 
             r.AppendLine();
             r.AppendLine("Bilgi: " + Deneme.WindowsSurumu());

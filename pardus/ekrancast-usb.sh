@@ -21,6 +21,9 @@ LOCAL_PORT="${EKRANCAST_USB_PORT:-38080}"
 TABLET_PORTS="8080 8081 8082 8888 9090"
 PAGE_URL="http://localhost:${LOCAL_PORT}/#tam=1"
 WAIT_PAGE="$DIR/bekle.html"
+# Kablosuz baglanti yardimcisi (python3): yalnizca 127.0.0.1'de dinler, "Tablete baglan" sayfasini verir.
+WIRELESS="$DIR/ekrancast-kablosuz.py"
+WIRELESS_URL="http://127.0.0.1:38081/"
 ADB_ZIP_URL="https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ekrancast-usb"
 LOG="$STATE_DIR/kayit.txt"
@@ -143,6 +146,7 @@ run_daemon() {
     exit 0 # zaten calisiyor
   fi
   log "Arka plan izleyicisi basladi (yerel port ${LOCAL_PORT})"
+  start_wireless_if_needed
   if ! ensure_adb; then
     notify "adb indirilemedi. İnternet bağlantısını kontrol edip programı yeniden açın."
     exit 1
@@ -238,6 +242,21 @@ run_daemon() {
   done
 }
 
+wireless_up() {
+  http_get "${WIRELESS_URL}api/durum" 2>/dev/null | grep -q '"tahta"'
+}
+
+# Kablosuz yardimci calismiyorsa baslatir (python3 yoksa sessizce gecer: USB yine calisir).
+start_wireless_if_needed() {
+  command -v python3 >/dev/null 2>&1 || return 1
+  [ -f "$WIRELESS" ] || return 1
+  if ! (echo > /dev/tcp/127.0.0.1/38081) 2>/dev/null; then
+    nohup python3 "$WIRELESS" >/dev/null 2>&1 &
+    log "Kablosuz yardimci baslatildi"
+  fi
+  return 0
+}
+
 start_daemon_if_needed() {
   # Kilit bossa izleyici calismiyor demektir (alt kabuk kilidi alip hemen birakir).
   if ( flock -n 9 ) 9>> "$LOCK" 2>/dev/null; then
@@ -250,9 +269,21 @@ run_open() {
   start_daemon_if_needed
   if echo "$(health)" | grep -q '"broadcastStatus"'; then
     open_url "$PAGE_URL"
-  else
-    open_url "file://$WAIT_PAGE"
+    return
   fi
+  # Tablete baglan sayfasi (hatirlanan tabletler + karekod; kablo takilinca USB'ye gecer)
+  if start_wireless_if_needed; then
+    local i
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+      if wireless_up; then
+        open_url "$WIRELESS_URL"
+        return
+      fi
+      sleep 0.5
+    done
+    log "Kablosuz yardimci yanit vermedi; bekleme sayfasi aciliyor"
+  fi
+  open_url "file://$WAIT_PAGE"
 }
 
 # ---- Uygunluk denemesi (Asama 0) ----

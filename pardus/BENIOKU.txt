@@ -47,3 +47,13 @@ SORUN GİDERME
 
 KALDIRMA
   bash ~/.local/share/ekrancast-usb/kaldir.sh
+
+KABLOSUZ BAĞLANMA (kablo ve internet gerekmez)
+- Tablet ile tahta aynı Wi-Fi ağında olsun, tablette EkranCast açık kalsın.
+- Programı açın (kablo takılı değilken "Tablete bağlan" sayfası açılır; Windows'ta simge menüsü > Tablete kablosuz bağlan).
+- İlk kez: sayfadaki karekodu tablette Tahtaya bağlan ekranından okutun (okunmazsa 8 haneli kodu yazın; tablet tahtanın
+  adresini sorar, sayfada yazan adresle aynıysa İzin ver).
+- Sonra: tablet ağda görününce Hatırlanan tabletler listesinde BAĞLAN düğmesi çıkar.
+- Hatırlanan tableti silmek yalnızca tabletten yapılır: Bağlı tahtalar > Bu tahtada hatırlanan tabletler > Sil.
+- Tablet bulunamazsa sayfadaki "Adresle bağlan" kutusuna tablette yazan adresi girin.
+- Pardus'ta kablosuz bölüm için python3 gerekir (Pardus'ta kurulu gelir).

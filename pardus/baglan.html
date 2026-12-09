@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EkranCast – Tablete bağlan</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; background: #0b1220; color: #e5edf7; font-family: system-ui, "Segoe UI", sans-serif; }
+  body { display: flex; flex-direction: column; align-items: center; padding: 28px 24px; overflow-y: auto; }
+  h1 { margin: 0 0 6px; font-size: 34px; }
+  .alt { color: #94a3b8; font-size: 18px; margin: 0 0 22px; text-align: center; }
+  .izgara { display: flex; gap: 24px; width: 100%; max-width: 1280px; align-items: stretch; flex-wrap: wrap; }
+  .kart { flex: 1 1 460px; background: #131c2e; border: 1px solid #243049; border-radius: 22px; padding: 26px 28px; }
+  .kart h2 { margin: 0 0 16px; font-size: 25px; }
+  .tablet { display: flex; align-items: center; gap: 16px; padding: 16px 18px; border-radius: 16px; background: #0f1727; border: 1px solid #22304a; margin-bottom: 12px; }
+  .tablet .ad { font-size: 22px; font-weight: 700; }
+  .tablet .ek { font-size: 16px; color: #94a3b8; margin-top: 3px; }
+  .tablet .bilgi { flex: 1; min-width: 0; }
+  .nokta { width: 14px; height: 14px; border-radius: 50%; background: #475569; flex: none; }
+  .nokta.acik { background: #22c55e; box-shadow: 0 0 12px #22c55e88; }
+  button { font: inherit; font-size: 21px; padding: 14px 26px; border-radius: 14px; border: 0; background: #00e5ff; color: #00141a; font-weight: 800; cursor: pointer; min-height: 58px; }
+  button.ikincil { background: #1e2a40; color: #e5edf7; border: 1px solid #334155; font-weight: 700; }
+  button:disabled { opacity: .45; cursor: default; }
+  .bos { color: #94a3b8; font-size: 19px; line-height: 1.5; }
+  .karekod { display: flex; gap: 26px; align-items: center; flex-wrap: wrap; }
+  canvas { background: #fff; border-radius: 16px; width: 320px; height: 320px; flex: none; }
+  .kod { font-size: 46px; font-weight: 800; letter-spacing: 6px; font-variant-numeric: tabular-nums; }
+  .durum { font-size: 20px; color: #00e5ff; margin: 12px 0; min-height: 28px; }
+  .hata { color: #fca5a5; }
+  .kucuk { font-size: 17px; color: #94a3b8; line-height: 1.5; }
+  .satir { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-top: 14px; }
+  input { font: inherit; font-size: 22px; padding: 12px 16px; border-radius: 12px; border: 1px solid #334155; background: #0f1727; color: #e5edf7; width: 260px; }
+  .usb { width: 100%; max-width: 1280px; margin-bottom: 20px; display: none; align-items: center; gap: 18px; padding: 18px 24px; border-radius: 18px; background: #0f2a1d; border: 1px solid #166534; font-size: 21px; }
+  .usb.gorunur { display: flex; }
+  .usb span { flex: 1; }
+  .gizli { display: none !important; }
+</style>
+</head>
+<body>
+<h1>EkranCast – Tablete bağlan</h1>
+<p class="alt">İnternet ve site gerekmez: tablet ile tahta aynı Wi-Fi ağında olsun, tablette EkranCast açık kalsın.</p>
+
+<div class="usb" id="usb">
+  <span>Tablet USB kabloyla bağlı.</span>
+  <button id="usbAc">USB ile aç</button>
+</div>
+
+<div class="izgara">
+  <div class="kart">
+    <h2>Hatırlanan tabletler</h2>
+    <div id="liste"></div>
+    <p class="kucuk" id="listeNot">Daha önce bağlanan tablet ağda görününce burada <b>BAĞLAN</b> düğmesi çıkar.
+      Hatırlanan tableti silmek için tablette: Bağlı tahtalar → Bu tahtada hatırlanan tabletler → Sil.</p>
+  </div>
+
+  <div class="kart">
+    <h2>Yeni tablet bağla</h2>
+    <div id="eslesmeYok">
+      <p class="bos">Tablette EkranCast'te <b>Tahtaya bağlan</b>'a dokunun ve tahtada çıkacak karekodu okutun.</p>
+      <button id="baslat">Karekodu göster</button>
+    </div>
+    <div id="eslesme" class="gizli">
+      <div class="karekod">
+        <canvas id="qr" width="640" height="640"></canvas>
+        <div>
+          <div class="kucuk">Karekod okunmazsa tablette bu kodu yazın:</div>
+          <div class="kod" id="kod">-</div>
+          <div class="kucuk">Bu tahtanın adresi: <b id="adresler">-</b></div>
+          <div class="kucuk" id="kalan"></div>
+        </div>
+      </div>
+      <div class="durum" id="eslesmeDurum"></div>
+      <div class="satir">
+        <button class="ikincil" id="yeniKod">Yeni kod</button>
+        <button class="ikincil" id="iptal">Kapat</button>
+      </div>
+    </div>
+
+    <div class="satir" style="margin-top: 26px">
+      <input id="ip" placeholder="Tablet adresi (ör. 192.168.1.20)" inputmode="decimal" autocomplete="off">
+      <button class="ikincil" id="adresle">Adresle bağlan</button>
+    </div>
+    <div class="kucuk" id="adresMesaji" style="margin-top: 8px"></div>
+  </div>
+</div>
+
+<script src="/qr.js"></script>
+<script>
+(function () {
+  'use strict';
+  var son = null;
+  var usbOnce = null;
+  var gosterilenQr = null;
+  var gidiliyor = false;
+  var otomatikBaslatildi = false;
+
+  function el(id) { return document.getElementById(id); }
+
+  function istek(yontem, yol, govde, bitti) {
+    var x = new XMLHttpRequest();
+    x.open(yontem, yol, true);
+    x.setRequestHeader('X-EkranCast', '1');
+    if (govde) x.setRequestHeader('Content-Type', 'application/json');
+    x.timeout = 90000;
+    x.onload = function () {
+      var j = null;
+      try { j = JSON.parse(x.responseText); } catch (e) {}
+      if (bitti) bitti(j);
+    };
+    x.onerror = x.ontimeout = function () { if (bitti) bitti(null); };
+    x.send(govde ? JSON.stringify(govde) : null);
+  }
+
+  function git(adres) {
+    if (!adres || gidiliyor) return;
+    gidiliyor = true;
+    location.href = adres;
+  }
+
+  function kodYaz(k) {
+    return k && k.length === 8 ? k.slice(0, 4) + ' ' + k.slice(4) : (k || '-');
+  }
+
+  function listeyiCiz(d) {
+    var liste = el('liste');
+    liste.innerHTML = '';
+    var t = d.tabletler || [];
+    if (!t.length) {
+      var p = document.createElement('p');
+      p.className = 'bos';
+      p.textContent = 'Henüz bağlanan tablet yok. Sağdaki karekodla ilk bağlantıyı yapın.';
+      liste.appendChild(p);
+      return;
+    }
+    t.forEach(function (tb) {
+      var satir = document.createElement('div');
+      satir.className = 'tablet';
+      var nokta = document.createElement('div');
+      nokta.className = 'nokta' + (tb.cevrimici ? ' acik' : '');
+      var bilgi = document.createElement('div');
+      bilgi.className = 'bilgi';
+      var ad = document.createElement('div');
+      ad.className = 'ad';
+      ad.textContent = tb.ad || 'EkranCast Tableti';
+      var ek = document.createElement('div');
+      ek.className = 'ek';
+      ek.textContent = tb.cevrimici ? ('Hazır · ' + tb.ip) : 'Çevrimdışı (tablette EkranCast açık değil ya da başka ağda)';
+      bilgi.appendChild(ad);
+      bilgi.appendChild(ek);
+      satir.appendChild(nokta);
+      satir.appendChild(bilgi);
+      if (tb.cevrimici) {
+        var b = document.createElement('button');
+        b.textContent = 'BAĞLAN';
+        b.onclick = function () {
+          b.disabled = true;
+          b.textContent = 'Bağlanıyor…';
+          istek('POST', '/api/baglan', { k: tb.k }, function (j) {
+            if (j && j.tamam && j.adres) { git(j.adres); return; }
+            b.disabled = false;
+            b.textContent = 'BAĞLAN';
+            el('adresMesaji').textContent = (j && j.hata) || 'Tablete ulaşılamadı.';
+          });
+        };
+        satir.appendChild(b);
+      }
+      liste.appendChild(satir);
+    });
+  }
+
+  function eslesmeyiCiz(d) {
+    var e = d.eslesme;
+    el('eslesmeYok').className = e ? 'gizli' : '';
+    el('eslesme').className = e ? '' : 'gizli';
+    if (!e) return;
+    if (gosterilenQr !== e.qr) {
+      gosterilenQr = e.qr;
+      try { EkranCastQR.draw(el('qr'), e.qr); } catch (err) { el('eslesmeDurum').textContent = String(err); }
+    }
+    el('kod').textContent = kodYaz(e.kod);
+    el('adresler').textContent = (d.adresler || []).join(', ') || '-';
+    el('kalan').textContent = e.kalanSn > 0 ? ('Kod ' + Math.ceil(e.kalanSn / 60) + ' dakika geçerli') : 'Kodun süresi doldu';
+    var durum = el('eslesmeDurum');
+    durum.className = 'durum' + (e.durum === 'hata' ? ' hata' : '');
+    durum.textContent = e.mesaj || '';
+    if (e.durum === 'tamam' && e.adres) git(e.adres);
+  }
+
+  function ciz(d) {
+    son = d;
+    el('usb').className = 'usb' + (d.usb ? ' gorunur' : '');
+    // Kablo sayfa acikken takilirsa eskisi gibi USB sayfasina gecilir.
+    if (usbOnce === false && d.usb && !d.eslesme) git(d.usbAdres);
+    usbOnce = !!d.usb;
+    listeyiCiz(d);
+    eslesmeyiCiz(d);
+    if (d.adresMesaji) el('adresMesaji').textContent = d.adresMesaji;
+    // Hic tablet yoksa karekod hemen gorunur.
+    if (!otomatikBaslatildi && !(d.tabletler || []).length && !d.eslesme) {
+      otomatikBaslatildi = true;
+      istek('POST', '/api/eslesme/baslat', {}, yokla);
+    }
+  }
+
+  function yokla() {
+    istek('GET', '/api/durum', null, function (j) {
+      if (j) ciz(j);
+      else el('adresMesaji').textContent = 'EkranCast programına ulaşılamadı. Program kapandıysa yeniden açın.';
+    });
+  }
+
+  el('baslat').onclick = function () { istek('POST', '/api/eslesme/baslat', {}, yokla); };
+  el('yeniKod').onclick = function () { istek('POST', '/api/eslesme/baslat', {}, yokla); };
+  el('iptal').onclick = function () { istek('POST', '/api/eslesme/iptal', {}, yokla); };
+  el('usbAc').onclick = function () { if (son) git(son.usbAdres); };
+  el('adresle').onclick = function () {
+    var ip = el('ip').value.replace(/\s/g, '');
+    if (!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)) {
+      el('adresMesaji').textContent = 'Adres 192.168.1.20 biçiminde olmalı (tablette EkranCast ana sayfasında yazar).';
+      return;
+    }
+    el('adresMesaji').textContent = ip + ' deneniyor…';
+    istek('POST', '/api/eslesme/adres', { ip: ip }, yokla);
+  };
+
+  yokla();
+  setInterval(yokla, 1000);
+})();
+</script>
+</body>
+</html>

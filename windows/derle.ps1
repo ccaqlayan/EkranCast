@@ -85,6 +85,8 @@ $csArgs = @(
   "/win32icon:$icoYol",
   "/win32manifest:$(Join-Path $win 'app.manifest')",
   "/resource:$(Join-Path $root 'pardus\bekle.html'),bekle.html",
+  "/resource:$(Join-Path $root 'pardus\baglan.html'),baglan.html",
+  "/resource:$(Join-Path $root 'pardus\qr.js'),qr.js",
   "/resource:$pngYol,ekrancast.png",
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
   '/r:System.Management.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'

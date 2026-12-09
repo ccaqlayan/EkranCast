@@ -9,6 +9,7 @@ import com.example.model.WsProtocolMessage
 import com.example.service.UsbVideoClient
 import com.example.service.UsbVideoHub
 import io.ktor.http.ContentType
+import io.ktor.http.HttpStatusCode
 import io.ktor.server.application.install
 import io.ktor.server.cio.CIO
 import io.ktor.server.cio.CIOApplicationEngine
@@ -434,6 +435,7 @@ class LanSignalingServer(
         boundPort = candidatePort
         BroadcastSessionHub.updatePort(candidatePort)
         AppLog.i("sunucu", "yerel sunucu acildi, port $candidatePort")
+        runCatching { DesktopDiscovery.start { boundPort } }
         startOutboundFanout()
         return candidatePort
       } catch (t: Throwable) {
@@ -475,9 +477,27 @@ class LanSignalingServer(
           val statusName = BroadcastSessionHub.broadcastState.value.status.name
           call.respondText(
             text = """{"status":"ok","app":"ekrancast","broadcastStatus":"$statusName","viewers":${sessions.size},""" +
-              """"usbVideo":true,"usbViewers":${usbViewerCount.get()},"usbClients":${UsbVideoHub.clientCount.value}}""",
+              """"usbVideo":true,"usbViewers":${usbViewerCount.get()},"usbClients":${UsbVideoHub.clientCount.value},""" +
+              """"eslesme":${DesktopPairing.hasOffer()}}""",
             contentType = ContentType.Application.Json,
           )
+        }
+
+        // Tahtadaki EkranCast programi (Windows/Pardus) ile siteye gerek olmadan kablosuz eslesme ve tanima.
+        get("/masaustu/eslestir") {
+          call.response.headers.append("Cache-Control", "no-store")
+          val q = call.request.queryParameters
+          val remote = call.request.local.remoteAddress
+          val (status, body) = DesktopPairing.handleEslestir(q["kod"], q["t"], remote, boundPort)
+          AppLog.i("masaustu", "eslestir $remote -> $status")
+          call.respondText(body, ContentType.Application.Json, HttpStatusCode.fromValue(status))
+        }
+
+        get("/masaustu/kim") {
+          call.response.headers.append("Cache-Control", "no-store")
+          val q = call.request.queryParameters
+          val (status, body) = DesktopPairing.handleKim(q["n"], q["t"], q["k"], call.request.local.localAddress, boundPort)
+          call.respondText(body, ContentType.Application.Json, HttpStatusCode.fromValue(status))
         }
 
         webSocket("/ws") {
@@ -1051,6 +1071,7 @@ class LanSignalingServer(
   }
 
   private fun stopInternal() {
+    runCatching { DesktopDiscovery.stop() }
     broadcastCollectorJob?.cancel()
     broadcastCollectorJob = null
     a11yStatusJob?.cancel()

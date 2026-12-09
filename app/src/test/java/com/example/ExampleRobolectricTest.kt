@@ -359,6 +359,19 @@ class ExampleRobolectricTest {
     assertEquals(false, q.isPending(id, "bbbbbbbbbbbb"))
     assertEquals(1, dir.known.value[id]!!.tablets.size)
 
+    // 25 tahtalik istek hic atlanmadan 20'lik govdelere bolunur, en yeni once
+    val many = (0 until 25).map { i ->
+      com.example.data.ForgetRequest("%032x".format(i + 1), "dddddddddddd", null, 1_000L + i)
+    } + com.example.data.ForgetRequest(id, "eeeeeeeeeeee", zero, 5_000L)
+    val bodies = com.example.data.CloudBridgeClient.buildForgetBodies(many, "11".repeat(32))
+    assertEquals(3, bodies.size)
+    val first = org.json.JSONObject(bodies[0])
+    assertEquals(zero, first.getString("gizli"))
+    val b1 = org.json.JSONObject(bodies[1])
+    assertEquals("%032x".format(25), b1.getJSONArray("istekler").getJSONObject(0).getString("tahta"))
+    assertEquals(20, b1.getJSONArray("istekler").length())
+    assertEquals(5, org.json.JSONObject(bodies[2]).getJSONArray("istekler").length())
+
     // Suresi gecen istek atilir; kayit bicimi geri okunur
     q.add(id, "cccccccccccc", gizli = zero, nowMs = 1_000L)
     assertEquals(zero, q.parse(q.encode(q.items.value)).single().gizli)

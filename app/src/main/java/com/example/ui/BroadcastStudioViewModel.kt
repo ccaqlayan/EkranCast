@@ -11,6 +11,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.BoardPairingResult
 import com.example.data.BroadcastSessionHub
 import com.example.data.CloudBridgeUiState
@@ -23,7 +24,11 @@ import com.example.model.StreamQualityConfig
 import com.example.service.RemoteTouchAccessibilityService
 import com.example.service.ScreenBroadcastService
 import com.example.ui.components.ConnectBoardModalState
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -188,6 +193,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
 
   fun closeConnectBoardModal() {
     pairingJob?.cancel()
+    com.example.server.DesktopPairing.cancel()
     _connectBoardModalState.value = ConnectBoardModalState(isOpen = false)
   }
 
@@ -207,6 +213,10 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
 
   fun submitBoardPairingCode(rawCode: String) {
     if (_connectBoardModalState.value.isConnecting) return
+    if (com.example.server.DesktopPairing.isDesktopInput(rawCode)) {
+      pairWithDesktop(rawCode)
+      return
+    }
     pairingJob?.cancel()
     pairingJob = viewModelScope.launch {
       _connectBoardModalState.update {
@@ -276,6 +286,87 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
             infoNotice = notice,
             technicalDetail = result.technicalDetail,
           )
+        }
+      }
+    }
+  }
+
+  /**
+   * Tahtadaki EkranCast programinin karekodu/kodu: tablet teklif acar, tahta tableti agda bulup eslesir.
+   * Site kullanilmaz; tablet yalnizca bekler.
+   */
+  private fun pairWithDesktop(rawCode: String) {
+    val pairing = com.example.server.DesktopPairing
+    pairingJob?.cancel()
+    pairingJob = viewModelScope.launch {
+      val app = getApplication<Application>()
+      pairing.begin(rawCode)
+      withContext(Dispatchers.IO) {
+        runCatching { BroadcastSessionHub.lanServer.ensureStarted(BroadcastSessionHub.broadcastState.value.port) }
+      }
+      _connectBoardModalState.update {
+        it.copy(
+          isConnecting = true,
+          isSuccess = false,
+          farkliAgWarning = false,
+          statusOrErrorMessage = null,
+          technicalDetailLine = null,
+          infoMessage = app.getString(R.string.desktop_pair_searching),
+          lastPairingInput = null,
+          browserFallbackLaunched = false,
+          returnedFromBrowserFallback = false,
+        )
+      }
+      val startedAt = System.currentTimeMillis()
+      var hintShown = false
+      while (true) {
+        val done = withTimeoutOrNull(1000L) {
+          pairing.state.first {
+            it is com.example.server.DesktopPairing.State.Paired || it is com.example.server.DesktopPairing.State.Failed
+          }
+        }
+        val myIp = BroadcastSessionHub.broadcastState.value.localIp ?: networkDetector.detectLocalIpv4() ?: "?"
+        when (done) {
+          is com.example.server.DesktopPairing.State.Paired -> {
+            _connectBoardModalState.update {
+              it.copy(isConnecting = false, isSuccess = true, statusOrErrorMessage = null, infoMessage = null)
+            }
+            delay(1500L)
+            _connectBoardModalState.update { it.copy(isOpen = false) }
+            return@launch
+          }
+          is com.example.server.DesktopPairing.State.Failed -> {
+            val message = if (done.reason == "deneme") {
+              app.getString(R.string.desktop_pair_failed_attempts)
+            } else {
+              app.getString(R.string.desktop_pair_failed_denied)
+            }
+            _connectBoardModalState.update {
+              it.copy(isConnecting = false, isSuccess = false, statusOrErrorMessage = message, infoMessage = null)
+            }
+            pairing.cancel()
+            return@launch
+          }
+          else -> Unit
+        }
+        val elapsed = System.currentTimeMillis() - startedAt
+        if (elapsed > com.example.server.DesktopPairing.CODE_TTL_MS) {
+          pairing.cancel()
+          _connectBoardModalState.update {
+            it.copy(
+              isConnecting = false,
+              isSuccess = false,
+              statusOrErrorMessage = app.getString(R.string.desktop_pair_timeout, myIp),
+              infoMessage = null,
+            )
+          }
+          return@launch
+        }
+        if (!hintShown && elapsed > 20_000L) {
+          hintShown = true
+          _connectBoardModalState.update {
+            it.copy(infoMessage = app.getString(R.string.desktop_pair_searching_hint, myIp))
+          }
         }
       }
     }

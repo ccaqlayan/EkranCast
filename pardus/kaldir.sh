@@ -4,6 +4,7 @@ DEST="$HOME/.local/share/ekrancast-usb"
 export ANDROID_ADB_SERVER_PORT=5038
 
 pkill -f "ekrancast-usb.sh --arka" 2>/dev/null
+pkill -f "ekrancast-kablosuz.py" 2>/dev/null
 rm -f "$HOME/.local/share/applications/ekrancast-usb-deneme.desktop"
 if [ -x "$DEST/platform-tools/adb" ]; then
   "$DEST/platform-tools/adb" forward --remove-all >/dev/null 2>&1

@@ -63,6 +63,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -232,17 +233,18 @@ fun ConnectBoardDialog(
                   manualCodeInput = manualCodeInput,
                   enabled = !modalState.isConnecting && !modalState.isSuccess,
                   onCodeChange = { updated ->
-                    val filtered = updated.filter { it.isDigit() || it == ' ' }.take(7)
+                    val filtered = updated.filter { it.isDigit() || it == ' ' }.take(9)
                     manualCodeInput = filtered
                   },
                   onSubmit = {
-                    if (manualDigits.length == 6) {
+                    if (manualDigits.length == 6 || manualDigits.length == 8) {
                       onSubmitCode(manualDigits)
                     }
                   },
                 )
 
                 PairingStatusBanner(modalState = modalState)
+                DesktopApprovalPrompt()
 
                 BrowserFallbackTextAction(
                   enabled = canBrowserFallback,
@@ -294,17 +296,18 @@ fun ConnectBoardDialog(
                 manualCodeInput = manualCodeInput,
                 enabled = !modalState.isConnecting && !modalState.isSuccess,
                 onCodeChange = { updated ->
-                  val filtered = updated.filter { it.isDigit() || it == ' ' }.take(7)
+                  val filtered = updated.filter { it.isDigit() || it == ' ' }.take(9)
                   manualCodeInput = filtered
                 },
                 onSubmit = {
-                  if (manualDigits.length == 6) {
+                  if (manualDigits.length == 6 || manualDigits.length == 8) {
                     onSubmitCode(manualDigits)
                   }
                 },
               )
 
               PairingStatusBanner(modalState = modalState)
+              DesktopApprovalPrompt()
             }
 
             Box(
@@ -617,7 +620,7 @@ private fun ManualCodeEntrySection(
         ),
         keyboardActions = KeyboardActions(
           onDone = {
-            if (digitCount == 6 && enabled) onSubmit()
+            if ((digitCount == 6 || digitCount == 8) && enabled) onSubmit()
           }
         ),
         modifier = Modifier
@@ -627,7 +630,7 @@ private fun ManualCodeEntrySection(
 
       Button(
         onClick = onSubmit,
-        enabled = enabled && digitCount == 6,
+        enabled = enabled && (digitCount == 6 || digitCount == 8),
         shape = RoundedCornerShape(16.dp),
         contentPadding = PaddingValues(horizontal = 20.dp, vertical = 0.dp),
         modifier = Modifier
@@ -639,6 +642,45 @@ private fun ManualCodeEntrySection(
           fontSize = 15.sp,
           fontWeight = FontWeight.Bold,
         )
+      }
+    }
+  }
+}
+
+/** Elle yazilan 8 haneli kodda: tahtanin adresi sorulur (karekodda adres oldugu icin sorulmaz). */
+@Composable
+private fun DesktopApprovalPrompt() {
+  val state by com.example.server.DesktopPairing.state.collectAsState()
+  val waiting = state as? com.example.server.DesktopPairing.State.AwaitingApproval ?: return
+  Surface(
+    shape = RoundedCornerShape(16.dp),
+    color = MaterialTheme.colorScheme.tertiaryContainer,
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("desktop_approval_prompt"),
+  ) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(14.dp)) {
+      Text(
+        text = stringResource(R.string.desktop_pair_approval_title, waiting.ip),
+        fontSize = 16.sp,
+        fontWeight = FontWeight.Bold,
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+      )
+      Text(
+        text = stringResource(R.string.desktop_pair_approval_body),
+        fontSize = 13.sp,
+        color = MaterialTheme.colorScheme.onTertiaryContainer,
+      )
+      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        Button(
+          onClick = { com.example.server.DesktopPairing.answerApproval(true) },
+          modifier = Modifier.testTag("desktop_approval_allow"),
+        ) { Text(stringResource(R.string.desktop_pair_allow)) }
+        OutlinedButton(
+          onClick = { com.example.server.DesktopPairing.answerApproval(false) },
+          modifier = Modifier.testTag("desktop_approval_deny"),
+        ) { Text(stringResource(R.string.desktop_pair_deny)) }
       }
     }
   }
@@ -688,12 +730,22 @@ private fun PairingStatusBanner(
                 strokeWidth = 2.5.dp,
                 modifier = Modifier.size(20.dp),
               )
-              Text(
-                text = stringResource(R.string.status_connecting_board),
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-              )
+              Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                  text = stringResource(R.string.status_connecting_board),
+                  fontSize = 15.sp,
+                  fontWeight = FontWeight.SemiBold,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                )
+                if (!modalState.infoMessage.isNullOrBlank()) {
+                  Text(
+                    text = modalState.infoMessage,
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                    modifier = Modifier.testTag("pairing_connecting_info"),
+                  )
+                }
+              }
             }
             modalState.isSuccess -> {
               Icon(

@@ -18,6 +18,8 @@ namespace EkranCastUsb
         static extern bool DestroyIcon(IntPtr handle);
 
         readonly UsbIzleyici izleyici = new UsbIzleyici();
+        readonly Kablosuz kablosuz;
+        readonly YerelSunucu yerelSunucu;
         readonly ConcurrentQueue<string> bildirimler = new ConcurrentQueue<string>();
         readonly NotifyIcon simge;
         readonly ContextMenuStrip menu;
@@ -39,6 +41,11 @@ namespace EkranCastUsb
 
         public Tepsi(bool acilistaSayfaAc, bool kuruldu)
         {
+            kablosuz = new Kablosuz(Path.Combine(Kurulum.VeriKlasoru, "tabletler.json"));
+            Kablosuz.Ornek = kablosuz;
+            yerelSunucu = new YerelSunucu(kablosuz);
+            yerelSunucu.Baslat();
+
             menu = new ContextMenuStrip();
             durumOgesi = new ToolStripMenuItem("Başlatılıyor…");
             durumOgesi.Enabled = false;
@@ -48,6 +55,7 @@ namespace EkranCastUsb
             var acOgesi = new ToolStripMenuItem("EkranCast'i aç", null, delegate { SayfaAc(); });
             acOgesi.Font = new Font(acOgesi.Font, FontStyle.Bold);
             menu.Items.Add(acOgesi);
+            menu.Items.Add(new ToolStripMenuItem("Tablete kablosuz bağlan", null, delegate { KablosuzSayfaAc(); }));
             surucuOgesi = new ToolStripMenuItem("USB sürücüsü sayfasını aç", null, delegate { SurucuSayfasiniAc(); });
             surucuOgesi.Visible = false;
             menu.Items.Add(surucuOgesi);
@@ -147,6 +155,7 @@ namespace EkranCastUsb
                 sonBalon = DateTime.Now;
                 simge.ShowBalloonTip(6000, "EkranCast USB", metin, ToolTipIcon.Info);
             }
+            kablosuz.UsbBagli = izleyici.Bagli;
             SimgeyiGuncelle();
         }
 
@@ -236,6 +245,13 @@ namespace EkranCastUsb
         void SayfaAc()
         {
             if (izleyici.Bagli) Tarayici.SayfayiAc();
+            else KablosuzSayfaAc();
+        }
+
+        /// <summary>Tablete bağlan sayfası: hatırlanan tabletler, karekod; kablo takılınca USB'ye geçer.</summary>
+        void KablosuzSayfaAc()
+        {
+            if (yerelSunucu.Calisiyor) Tarayici.Ac(YerelSunucu.Adres);
             else Tarayici.BeklemeSayfasiniAc();
         }
 
@@ -303,6 +319,8 @@ namespace EkranCastUsb
             zamanlayici.Stop();
             simge.Visible = false;
             izleyici.Durdur();
+            yerelSunucu.Durdur();
+            kablosuz.Durdur();
             ExitThread();
         }
 

@@ -72,7 +72,7 @@
     <string name="title_connect_board_sheet">Akıllı Tahtaya Bağlan</string>
     <string name="subtitle_connect_board_sheet">Tahtada caqlayan.com.tr/baglan sayfasını açıp karekodu okutun ya da 6 haneli kodu girin</string>
     <string name="label_manual_code_entry">Kodu elle gir</string>
-    <string name="placeholder_six_digit_code">6 haneli kod (ör. 482913)</string>
+    <string name="placeholder_six_digit_code">6 ya da 8 haneli kod (ör. 482913)</string>
     <string name="action_submit_board_code">Bağlan</string>
     <string name="action_close">Kapat</string>
     <string name="action_grant_camera">Kamera İznini Aç</string>
@@ -187,6 +187,15 @@
     <string name="boards_tablets_confirm_body">Bu tablet o tahtada artık hatırlanmaz; bir dahaki sefere karekod ya da kodla bağlanmak gerekir. Silme, tahta bağlantı sayfasını bir sonraki açışında uygulanır.</string>
     <string name="boards_tablets_confirm_yes">Sil</string>
     <string name="boards_tablets_confirm_no">Vazgeç</string>
+    <string name="desktop_pair_searching">Tahta tableti arıyor… Tahtadaki EkranCast ekranı açık kalsın.</string>
+    <string name="desktop_pair_searching_hint">Tahta hâlâ bulamadıysa tahtadaki ekranda "Adresle bağlan" kutusuna şunu yazın: %1$s</string>
+    <string name="desktop_pair_failed_attempts">Kod çok kez yanlış denendi. Tahtada yeni kod alıp yeniden okutun.</string>
+    <string name="desktop_pair_failed_denied">Bağlantı reddedildi.</string>
+    <string name="desktop_pair_timeout">Tahta bu tableti bulamadı. Tablet ile tahta aynı Wi-Fi ağında mı? Tahtadaki ekranda "Adresle bağlan" kutusuna şunu yazabilirsiniz: %1$s</string>
+    <string name="desktop_pair_approval_title">%1$s adresindeki tahta bağlanmak istiyor</string>
+    <string name="desktop_pair_approval_body">Tahtada, kodun altında yazan adres bununla aynıysa izin verin.</string>
+    <string name="desktop_pair_allow">İzin ver</string>
+    <string name="desktop_pair_deny">Reddet</string>
     <string name="boards_hint">Verdiğiniz ad tahtanın tarayıcısına da gizlice kaydedilir; tahta her bağlandığında bu adla görünür.</string>
     <string name="viewer_approval_allow">İzin ver</string>
     <string name="viewer_approval_deny">Reddet</string>
