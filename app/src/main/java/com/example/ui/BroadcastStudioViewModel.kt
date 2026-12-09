@@ -64,6 +64,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   }
 
   init {
+    com.example.data.BoardDirectory.load(application)
     // Yuzen kalem dugmesi ayari kalicidir; varsayilan kapali (tablette yalnizca yuzen sil dugmesi gelir).
     val penHidden = prefs.getBoolean(KEY_FLOATING_PEN_HIDDEN, true)
     BroadcastSessionHub.setFloatingPenPreference(penHidden)

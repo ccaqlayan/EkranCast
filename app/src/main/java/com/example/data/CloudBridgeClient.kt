@@ -615,6 +615,14 @@ class CloudBridgeClient(
         val msgText = json.optString("m")
         if (viewerId.isNotEmpty() && msgText.isNotEmpty()) {
           val clientId = "${LanSignalingServer.REMOTE_CLIENT_PREFIX}$viewerId"
+          // Koprü sayfasinin kimlik iletisi (onaydan once de gelir): yalnizca etiket, iletinin geri kalani islenmez.
+          if (msgText.length < 400 && msgText.contains("\"tahta\"")) {
+            val o = runCatching { JSONObject(msgText) }.getOrNull()
+            if (o != null && o.optString("type") == "tahta") {
+              BroadcastSessionHub.identifyBoard(clientId, o.optString("t"), o.optString("ad"))
+              return
+            }
+          }
           BroadcastSessionHub.lanServer.handleRawClientFrame(clientId, msgText)
         }
       }

@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
@@ -258,6 +259,87 @@ class ExampleRobolectricTest {
     composeTestRule.onNodeWithTag("preset_ultra_fast_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("close_settings_button").performClick()
     composeTestRule.waitForIdle()
+  }
+
+  @Test
+  fun boardDirectory_namesSummaryAndDedup() {
+    val dir = com.example.data.BoardDirectory
+    dir.resetForTest()
+    assertEquals(null, dir.summary(emptyList()))
+    assertEquals("9B tahtası bağlı", dir.summary(listOf("9B")))
+    assertEquals("9B ve 11C tahtaları bağlı", dir.summary(listOf("9B", "11C")))
+    assertEquals("9B, 11C ve 12E tahtaları bağlı", dir.summary(listOf("9B", "11C", "12E")))
+    assertEquals("9B tahtası ve 1 tahta daha bağlı", dir.summary(listOf("9B", null)))
+    assertEquals("2 tahta bağlı", dir.summary(listOf(null, null)))
+    assertEquals("9B, 10A, 11C tahtaları ve 1 tahta daha bağlı", dir.summary(listOf("9B", "10A", "11C", "12E")))
+
+    assertEquals("9 B", dir.sanitizeName("  9  B\n "))
+    assertEquals(null, dir.sanitizeName("   "))
+    assertEquals(dir.MAX_NAME_LENGTH, dir.sanitizeName("x".repeat(40))!!.length)
+
+    val id = "0123456789abcdef0123456789abcdef"
+    // Gecersiz kimlik etiket olarak alinmaz
+    dir.noteClient("c0", "NOT-AN-ID", null, com.example.data.BoardRoute.WIFI, "192.168.1.5", "Chrome")
+    dir.onRegistered("c0")
+    assertEquals(null, dir.connected.value.single().boardId)
+    dir.onUnregistered("c0")
+
+    // Tahtanin bildirdigi ad, onaydan once de bilinir; kayitta tablete alinir
+    dir.noteClient("c1", id, "9B", com.example.data.BoardRoute.WIFI, "192.168.1.5", "Chrome")
+    assertEquals("9B", dir.pendingName("c1"))
+    dir.onRegistered("c1")
+    assertEquals("9B", dir.nameFor(id))
+
+    // Tablette verilen ad onceliklidir
+    dir.rename(id, " 10a ")
+    assertEquals("10a", dir.nameFor(id))
+    assertEquals("10a", dir.displayName(dir.connected.value.single()))
+
+    // Ayni tahtanin ikinci baglantisi (USB<->Wi-Fi) tek tahta sayilir
+    dir.noteClient("c2", id, "9B", com.example.data.BoardRoute.USB, null, "Chrome")
+    dir.onRegistered("c2")
+    assertEquals(2, dir.connected.value.size)
+    assertEquals(1, dir.distinctBoards(dir.connected.value).size)
+
+    dir.onUnregistered("c1")
+    dir.onUnregistered("c2")
+    assertTrue(dir.connected.value.isEmpty())
+    assertEquals("10a", dir.nameFor(id))
+
+    // Kayit bicimi geri okunur
+    val parsed = dir.parseRecords(dir.encodeRecords(dir.known.value.values))
+    assertEquals("10a", parsed[id]?.name)
+
+    dir.forget(id)
+    assertEquals(null, dir.nameFor(id))
+    dir.resetForTest()
+  }
+
+  @Test
+  fun boardsChip_showsClassNamesAndOpensSheet() {
+    val dir = com.example.data.BoardDirectory
+    dir.resetForTest()
+    val id = "fedcba9876543210fedcba9876543210"
+    dir.noteClient("w1", id, null, com.example.data.BoardRoute.WIFI, "192.168.1.9", "Chrome · Windows")
+    dir.onRegistered("w1")
+    dir.rename(id, "9B")
+    try {
+      composeTestRule.setContent {
+        EkranCastTheme {
+          BroadcastStudioRoute()
+        }
+      }
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithText("9B tahtası bağlı").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("boards_chip").performClick()
+      composeTestRule.waitForIdle()
+      composeTestRule.onNodeWithTag("boards_sheet").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("board_name_field_connected_0").assertIsDisplayed()
+      composeTestRule.onNodeWithTag("boards_close_button").performClick()
+    } finally {
+      dir.onUnregistered("w1")
+      dir.resetForTest()
+    }
   }
 
   @Test

@@ -29,6 +29,8 @@ data class PendingViewerRequest(
   val id: String,
   val address: String,
   val browser: String,
+  /** Tahtanin sinif adi (9B ...) biliniyorsa. */
+  val boardName: String? = null,
 )
 
 object BroadcastSessionHub {
@@ -159,6 +161,17 @@ object BroadcastSessionHub {
     _pendingViewerRequests.update { list -> list.filterNot { it.id == id } }
   }
 
+  /** Onay bekleyen baglantinin tahta adi (tablette verilen ya da tahtanin bildirdigi). */
+  fun pendingBoardName(clientId: String): String? = BoardDirectory.pendingName(clientId)
+
+  /** Site koprusundeki tahta kimligini ilk iletisinde bildirir; onay bekliyorsa sorudaki ad da guncellenir. */
+  fun identifyBoard(clientId: String, boardId: String?, reportedName: String?) {
+    BoardDirectory.identify(clientId, boardId, reportedName)
+    val name = BoardDirectory.pendingName(clientId)
+      ?: BoardDirectory.connected.value.firstOrNull { it.clientId == clientId }?.let { BoardDirectory.displayName(it) }
+    _pendingViewerRequests.update { list -> list.map { if (it.id == clientId) it.copy(boardName = name) else it } }
+  }
+
   fun approveViewer(id: String) {
     lanServer.resolvePendingViewer(id, approved = true)
   }
@@ -266,6 +279,7 @@ object BroadcastSessionHub {
       floatingPenPreferredHidden = prefs.getBoolean(KEY_FLOATING_PEN_HIDDEN, true)
       setInkingHoldMs(prefs.getLong(KEY_INKING_HOLD_MS, DEFAULT_INKING_HOLD_MS))
     }
+    BoardDirectory.load(context)
   }
 
   /**

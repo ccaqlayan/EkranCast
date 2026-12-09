@@ -510,20 +510,37 @@ private fun HomeHeroCard(
           }
         }
 
-        // Alt bilgi: canliyken baglanti haplari, degilse kisa aciklama
-        if (isLive || isPaused) {
+        // Bagli tahtalar (sinif adlariyla); dokununca ayrintilar ve ad verme
+        val boards by com.example.data.BoardDirectory.connected.collectAsState()
+        val knownBoards by com.example.data.BoardDirectory.known.collectAsState()
+        val distinctBoards = remember(boards) { com.example.data.BoardDirectory.distinctBoards(boards) }
+        val boardsSummary = com.example.data.BoardDirectory.summary(
+          distinctBoards.map { com.example.data.BoardDirectory.displayName(it, knownBoards) }
+        )
+        var showBoards by remember { mutableStateOf(false) }
+        if (showBoards) {
+          ConnectedBoardsSheet(onDismiss = { showBoards = false })
+        }
+
+        if (!isLive && !isPaused && !isStarting) {
+          Text(
+            text = stringResource(if (hasNetwork) R.string.home_ready_subtitle else R.string.home_no_network_subtitle),
+            fontSize = 14.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+          )
+        }
+
+        // Alt bilgi: tahta varken ya da canliyken baglanti haplari
+        if (isLive || isPaused || boardsSummary != null) {
           Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             verticalAlignment = Alignment.CenterVertically,
           ) {
-            TelemetryChip(
-              icon = Icons.Outlined.TabletAndroid,
-              text = if (broadcastState.connectedViewers > 0) {
-                stringResource(R.string.home_viewers, broadcastState.connectedViewers)
-              } else {
-                stringResource(R.string.home_no_viewers)
-              },
-              highlighted = broadcastState.connectedViewers > 0,
+            BoardsChip(
+              text = boardsSummary ?: stringResource(R.string.home_no_viewers),
+              highlighted = boardsSummary != null,
+              onClick = { showBoards = true },
             )
             val usbBoards by com.example.service.UsbVideoHub.clientCount.collectAsState()
             if (usbBoards > 0) {
@@ -541,13 +558,6 @@ private fun HomeHeroCard(
               )
             }
           }
-        } else if (!isStarting) {
-          Text(
-            text = stringResource(if (hasNetwork) R.string.home_ready_subtitle else R.string.home_no_network_subtitle),
-            fontSize = 14.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-          )
         }
 
         if (!broadcastState.errorMessage.isNullOrBlank()) {
@@ -683,8 +693,9 @@ private fun HomeAudioTile(
       }
     }
     if (vertical) {
+      // Icerik ustte toplanir; yandaki kutu daha uzunsa artan bosluk altta kalir.
       Column(
-        verticalArrangement = Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.spacedBy(16.dp),
         modifier = Modifier
           .fillMaxSize()
           .padding(20.dp),

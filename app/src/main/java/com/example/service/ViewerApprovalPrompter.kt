@@ -57,7 +57,7 @@ object ViewerApprovalPrompter {
   private var appContext: Context? = null
   private var cardView: View? = null
   private var cardWindowManager: WindowManager? = null
-  private var shownRequestId: String? = null
+  private var shownRequest: PendingViewerRequest? = null
 
   fun start(context: Context) {
     if (started) return
@@ -80,10 +80,11 @@ object ViewerApprovalPrompter {
       cancelNotification(context)
       return
     }
-    if (shownRequestId == request.id) return
+    // Ayni istegin tahta adi sonradan gelirse (site koprusu) kart yeniden cizilir.
+    if (shownRequest == request) return
     hideCard()
     cancelNotification(context)
-    shownRequestId = request.id
+    shownRequest = request
     if (!showCard(context, request)) {
       postNotification(context, request)
     }
@@ -143,7 +144,7 @@ object ViewerApprovalPrompter {
     val wm = cardWindowManager
     cardView = null
     cardWindowManager = null
-    shownRequestId = null
+    shownRequest = null
     if (view != null && wm != null) {
       runCatching { wm.removeViewImmediate(view) }
     }
@@ -175,7 +176,7 @@ object ViewerApprovalPrompter {
 
       addView(
         TextView(context).apply {
-          text = context.getString(R.string.viewer_approval_title)
+          text = approvalTitle(context, request)
           textSize = 16f
           typeface = Typeface.DEFAULT_BOLD
           setTextColor(Color.WHITE)
@@ -262,7 +263,7 @@ object ViewerApprovalPrompter {
     )
     val notification = NotificationCompat.Builder(context, CHANNEL_ID)
       .setSmallIcon(android.R.drawable.ic_dialog_alert)
-      .setContentTitle(context.getString(R.string.viewer_approval_title))
+      .setContentTitle(approvalTitle(context, request))
       .setContentText(context.getString(R.string.viewer_approval_body, request.address, request.browser))
       .setStyle(
         NotificationCompat.BigTextStyle()
@@ -278,6 +279,10 @@ object ViewerApprovalPrompter {
       .build()
     runCatching { NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification) }
   }
+
+  private fun approvalTitle(context: Context, request: PendingViewerRequest): String =
+    request.boardName?.let { context.getString(R.string.viewer_approval_title_named, it) }
+      ?: context.getString(R.string.viewer_approval_title)
 
   fun cancelNotification(context: Context) {
     runCatching { NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID) }

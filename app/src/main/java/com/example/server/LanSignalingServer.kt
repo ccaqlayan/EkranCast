@@ -220,6 +220,8 @@ class LanSignalingServer(
     }
     sessions.put(session.clientId, outbox)?.cancelNow()
     BroadcastSessionHub.updateConnectedViewers(sessions.size)
+    // Hangi tahta (sinif adi) bagli: tum kayit yollari buradan gecer.
+    com.example.data.BoardDirectory.onRegistered(session.clientId)
 
     val effectiveStatus = if (signalingBridge != null) {
       com.example.model.BroadcastStatus.LIVE
@@ -255,6 +257,7 @@ class LanSignalingServer(
     bridgePending.remove(clientId)?.complete(false)
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
+    com.example.data.BoardDirectory.onUnregistered(clientId)
     BroadcastSessionHub.clearBoardInking(clientId)
     if (removed != null) {
       removed.shutdown()
@@ -283,6 +286,7 @@ class LanSignalingServer(
    */
   fun admitBridgeViewer(session: ViewerSession) {
     val id = session.clientId
+    com.example.data.BoardDirectory.noteClient(id, null, null, com.example.data.BoardRoute.SITE, null, "Site üzerinden")
     val direct = synchronized(admissionLock) {
       val d = sessions.size + admitting.get() == 0
       if (d) admitting.incrementAndGet()
@@ -349,7 +353,12 @@ class LanSignalingServer(
     run {
       AppLog.i("baglanti", "koprü tahta ${shortId(id)} onay istiyor (bagli: $others)")
       BroadcastSessionHub.addPendingViewerRequest(
-        PendingViewerRequest(id, "site köprüsü", "Site üzerinden" + if (others > 0) " · şu an $others tahta bağlı" else ""),
+        PendingViewerRequest(
+          id,
+          "site köprüsü",
+          "Site üzerinden" + if (others > 0) " · şu an $others tahta bağlı" else "",
+          boardName = BroadcastSessionHub.pendingBoardName(id),
+        ),
       )
       val approved = try {
         runCatching { session.sendText("""{"type":"auth_pending"}""") }
@@ -478,6 +487,15 @@ class LanSignalingServer(
           val address = call.request.local.remoteAddress
           val short = clientId.take(8)
           val route = if (isLoopbackAddress(address)) "USB" else "LAN"
+          // Tahta kimligi ve tahtanin bildirdigi sinif adi: yalnizca etiket, giris kararini etkilemez.
+          com.example.data.BoardDirectory.noteClient(
+            clientId = clientId,
+            boardId = call.request.queryParameters["t"],
+            reportedName = call.request.queryParameters["ad"],
+            route = if (isLoopbackAddress(address)) com.example.data.BoardRoute.USB else com.example.data.BoardRoute.WIFI,
+            address = if (isLoopbackAddress(address)) null else address,
+            browser = describeBrowser(call.request.headers["User-Agent"]),
+          )
           // Ilk baglanan anahtar/jetonla dogrudan girer; baska tarayici bagliyken yeni istek tablette onaya duser.
           // Ayni tahtanin yeniden baglanmasi (sayfa yenileme, USB<->Wi-Fi gecisi) koltuk jetonuyla onaysiz gecer.
           // Karar ile kayit arasinda (auth_ok gonderilirken) gelen ikinci "ilk" baglanti da onaya dussun diye
@@ -729,7 +747,9 @@ class LanSignalingServer(
       denyAndClose(ws, "mesgul")
       return null
     }
-    BroadcastSessionHub.addPendingViewerRequest(PendingViewerRequest(clientId, address, browser))
+    BroadcastSessionHub.addPendingViewerRequest(
+      PendingViewerRequest(clientId, address, browser, boardName = BroadcastSessionHub.pendingBoardName(clientId)),
+    )
     try {
       runCatching { ws.send("""{"type":"auth_pending"}""") }
       // Bekleme sirasinda tarayicinin iletileri islenmez; yalnizca baglantinin kopup kopmadigi izlenir.
@@ -1003,6 +1023,11 @@ class LanSignalingServer(
     return """{"type":"lan_address","ip":"$ip","port":$boundPort,"key":"$key"}"""
   }
 
+  /** Tek bir tahtaya hazir JSON iletisi (or. tahta adi). Bagli degilse yok sayilir. */
+  fun sendRawTo(clientId: String, raw: String) {
+    sessions[clientId]?.offer(raw)
+  }
+
   fun sendToSession(clientId: String, message: WsProtocolMessage) {
     val outbox = sessions[clientId] ?: return
     outbox.offer(SignalingProtocol.encode(message))
@@ -1035,6 +1060,7 @@ class LanSignalingServer(
       outbox.cancelNow()
     }
     sessions.clear()
+    com.example.data.BoardDirectory.onAllUnregistered()
     for ((_, decision) in pendingDecisions) {
       decision.complete(false)
     }

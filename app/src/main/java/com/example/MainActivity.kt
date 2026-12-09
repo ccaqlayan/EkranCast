@@ -544,7 +544,12 @@ fun BroadcastStudioRoute(
   pendingViewerRequests.firstOrNull()?.let { request ->
     AlertDialog(
       onDismissRequest = { },
-      title = { Text(stringResource(R.string.viewer_approval_title)) },
+      title = {
+        Text(
+          request.boardName?.let { stringResource(R.string.viewer_approval_title_named, it) }
+            ?: stringResource(R.string.viewer_approval_title)
+        )
+      },
       text = {
         Text(stringResource(R.string.viewer_approval_body, request.address, request.browser))
       },

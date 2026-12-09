@@ -2671,6 +2671,10 @@ object WebViewerHtml {
             usbLanFallbackSet(msg);
             break;
           }
+          case 'tahta_ad': {
+            saveBoardName(typeof msg.ad === 'string' ? msg.ad.slice(0, 16) : '');
+            break;
+          }
           case 'usb_host': {
             if (msg.on === true) usbReturnFromWifi();
             break;
@@ -2803,6 +2807,79 @@ object WebViewerHtml {
         }
       }
 
+      // Tahta kimligi ve sinif adi (9B ...): tablet bu tahtayi tanisin, onay sorusunda ve listede adiyla gostersin.
+      // Kimlik bu tarayicida gizli saklanir. Site (caqlayan.com.tr/baglan) kendi kalici kimligini #t= ile ya da
+      // koprü cercevesinde window.EKRANCAST_TAHTA ile verir; o varsa o kullanilir. Ad tabletten gelir (tahta_ad).
+      // Kimlik yalnizca etikettir, baglanti iznini etkilemez.
+      const BOARD_ID_KEY = 'ekrancast_tahta';
+      const BOARD_NAME_KEY = 'ekrancast_tahta_ad';
+      let boardIdCache = null;
+
+      function isBoardId(v) {
+        return typeof v === 'string' && v.length === 32 && !/[^0-9a-f]/.test(v);
+      }
+
+      function boardStore() {
+        try {
+          const st = window.localStorage;
+          st.getItem(BOARD_ID_KEY);
+          return st;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function boardId() {
+        if (boardIdCache) return boardIdCache;
+        const m = /(?:^#|&)t=([0-9a-f]{32})/.exec(location.hash || '');
+        const injected = window.EKRANCAST_TAHTA ? window.EKRANCAST_TAHTA.t : null;
+        const st = boardStore();
+        let id = m ? m[1] : (isBoardId(injected) ? injected : null);
+        if (!id && st) {
+          let saved = null;
+          try { saved = st.getItem(BOARD_ID_KEY); } catch (_) {}
+          if (isBoardId(saved)) id = saved;
+        }
+        if (!id && st && window.crypto && crypto.getRandomValues) {
+          const bytes = new Uint8Array(16);
+          crypto.getRandomValues(bytes);
+          id = Array.prototype.map.call(bytes, (x) => (x < 16 ? '0' : '') + x.toString(16)).join('');
+        }
+        if (id && st) {
+          try { st.setItem(BOARD_ID_KEY, id); } catch (_) {}
+        }
+        boardIdCache = id;
+        return id;
+      }
+
+      function boardName() {
+        const st = boardStore();
+        let n = null;
+        if (st) {
+          try { n = st.getItem(BOARD_NAME_KEY); } catch (_) {}
+        }
+        if (!n && window.EKRANCAST_TAHTA && typeof window.EKRANCAST_TAHTA.ad === 'string') n = window.EKRANCAST_TAHTA.ad;
+        return n ? String(n).slice(0, 16) : null;
+      }
+
+      function saveBoardName(ad) {
+        const st = boardStore();
+        if (!st) return;
+        try {
+          if (ad) st.setItem(BOARD_NAME_KEY, ad);
+          else st.removeItem(BOARD_NAME_KEY);
+        } catch (_) {}
+      }
+
+      // Adres cubugu temizlenmeden once okunur (#t=).
+      boardId();
+
+      // Tahta kimligi baska adrese (USB <-> Wi-Fi) gecerken de tasinir: ayni tahta iki kez sayilmaz.
+      function boardIdPart() {
+        const id = boardId();
+        return id ? '&t=' + id : '';
+      }
+
       let hasDisconnectedOnce = false;
       const AUTH_TOKEN_KEY = 'ekrancast_j';
       const ACCESS_KEY_KEY = 'ekrancast_a';
@@ -2841,6 +2918,10 @@ object WebViewerHtml {
         let token = null;
         try { token = authTokenStore().getItem(AUTH_TOKEN_KEY); } catch (_) {}
         if (token) params.push('j=' + encodeURIComponent(token));
+        const bid = boardId();
+        if (bid) params.push('t=' + bid);
+        const bname = boardName();
+        if (bid && bname) params.push('ad=' + encodeURIComponent(bname));
         return proto + '//' + location.host + '/ws' + (params.length ? '?' + params.join('&') : '');
       }
 
@@ -2875,6 +2956,16 @@ object WebViewerHtml {
               wsSendText(JSON.stringify({ type: 'ka' }));
             }
           }, 1500);
+          // Site koprusunde adres parametresi yok: kimlik ilk ileti olarak gider (onaydan once de islenir).
+          if (window.EKRANCAST_WS_URL) {
+            const bid = boardId();
+            if (bid) {
+              const hello = { type: 'tahta', t: bid };
+              const bname = boardName();
+              if (bname) hello.ad = bname;
+              try { ws.send(JSON.stringify(hello)); } catch (_) {}
+            }
+          }
         };
 
         ws.onmessage = (evt) => {
@@ -3005,7 +3096,7 @@ object WebViewerHtml {
       function usbReturnFromWifi() {
         if (IS_LOCALHOST || !usbCameFromCable || window.EKRANCAST_WS_URL) return;
         const key = usbAccessKey();
-        usbNavigate(USB_PAGE_BASE + '#' + (key ? 'a=' + key + '&' : '') + 'tam=1' + usbTokenPart());
+        usbNavigate(USB_PAGE_BASE + '#' + (key ? 'a=' + key + '&' : '') + 'tam=1' + usbTokenPart() + boardIdPart());
       }
 
       // USB sayfasi: baglanti koptukca (ws.onclose) cagrilir.
@@ -3019,7 +3110,7 @@ object WebViewerHtml {
         const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 2500);
         fetch(target.base + 'health', { mode: 'no-cors', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
           .then(() => {
-            usbNavigate(target.base + '#a=' + target.key + '&tam=1&usb=1' + usbTokenPart());
+            usbNavigate(target.base + '#a=' + target.key + '&tam=1&usb=1' + usbTokenPart() + boardIdPart());
           })
           .catch(() => {})
           .then(() => { clearTimeout(timer); usbLanProbing = false; });
