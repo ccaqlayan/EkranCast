@@ -66,6 +66,8 @@ sealed interface WsProtocolMessage {
   data object BoardClearRequest : WsProtocolMessage
   /** Tahta: kalem tahtaya degiyor (on=true) / kalkti (on=false). Tablet yazarken goruntu kare hizini dusurur. */
   data class InkBusy(val on: Boolean) : WsProtocolMessage
+  /** Tahtanin teshis satiri; tablet kayit dosyasina yazar. */
+  data class ViewerDiag(val text: String) : WsProtocolMessage
   data class CanvasSnapshot(val strokes: List<AnnotationStroke>) : WsProtocolMessage
 
   // Remote Touch, Continuous Drag, Multi-Touch Pinch & System Navigation Messages
@@ -208,6 +210,10 @@ object SignalingProtocol {
       }
       WsProtocolMessage.BoardClearRequest -> {
         obj.put("type", "board_clear")
+      }
+      is WsProtocolMessage.ViewerDiag -> {
+        obj.put("type", "diag")
+        obj.put("m", message.text)
       }
       is WsProtocolMessage.InkBusy -> {
         obj.put("type", "ink_busy")
@@ -402,6 +408,7 @@ object SignalingProtocol {
         "canvas_clear" -> WsProtocolMessage.CanvasClear
         "board_clear" -> WsProtocolMessage.BoardClearRequest
         "ink_busy" -> WsProtocolMessage.InkBusy(obj.optBoolean("on", false))
+        "diag" -> WsProtocolMessage.ViewerDiag(obj.optString("m", "").take(MAX_DIAG_LENGTH))
         "canvas_snapshot" -> {
           val arr = obj.optJSONArray("strokes") ?: JSONArray()
           val list = ArrayList<AnnotationStroke>(arr.length())
@@ -549,6 +556,7 @@ object SignalingProtocol {
   }
 
   private const val MAX_POINTS_PER_MESSAGE = 6000
+  const val MAX_DIAG_LENGTH = 400
 
   private fun encodeFlatPoints(points: List<NormalizedPoint>): JSONArray {
     val arr = JSONArray()

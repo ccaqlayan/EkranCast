@@ -84,6 +84,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
+    com.example.data.AppLog.init(applicationContext)
     enableEdgeToEdge()
     InternalAudioStreamEngine.recoverVolumeIfNeeded(applicationContext)
     handleIncomingIntent(intent)

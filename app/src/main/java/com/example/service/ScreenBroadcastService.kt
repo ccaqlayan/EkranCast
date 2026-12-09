@@ -131,6 +131,8 @@ class ScreenBroadcastService : Service() {
   @OptIn(FlowPreview::class)
   override fun onCreate() {
     super.onCreate()
+    com.example.data.AppLog.init(applicationContext)
+    com.example.data.AppLog.i("yayin", "yayin servisi acildi")
     activeInstance = this
     BroadcastSessionHub.initCloudBridge(applicationContext)
     BroadcastSessionHub.loadStudioPreferences(applicationContext)

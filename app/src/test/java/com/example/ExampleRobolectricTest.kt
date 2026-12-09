@@ -396,11 +396,31 @@ class ExampleRobolectricTest {
     try {
       server.start(preferredPort = 18093)
 
-      // 1) Dogru anahtarla onaysiz girilir: ilk ileti yayin durumu.
+      // 1) Tablete bagli tahta yokken dogru anahtarla onaysiz girilir: koltuk jetonu ("onay" yok), sonra yayin durumu.
       val (wsKey, inKey) = open("?a=$key")
+      val first = org.json.JSONObject(next(inKey))
+      assertEquals("auth_ok", first.getString("type"))
+      assertFalse(first.has("onay"))
+      val keyToken = first.getString("j")
       assertEquals("broadcast_status", type(next(inKey)))
       assertTrue(BroadcastSessionHub.pendingViewerRequests.value.isEmpty())
+
+      // 1b) Bu tahta bagliyken ayni anahtarla gelen ikinci tarayici tablette onaya duser (habersiz baglanamaz).
+      val (_, inSecond) = open("?a=$key")
+      assertEquals("auth_pending", type(next(inSecond)))
+      assertTrue(BroadcastSessionHub.pendingViewerRequests.value.single().browser.contains("şu an 1 tahta bağlı"))
+      server.resolvePendingViewer(BroadcastSessionHub.pendingViewerRequests.value.single().id, approved = false)
+      assertEquals("auth_denied", type(next(inSecond)))
+      assertEquals("CLOSED", next(inSecond))
+
+      // 1c) Ayni tahtanin jetonuyla (sayfa yenileme / kablo gecisi) bagliyken bile onaysiz girer.
+      val (wsSame, inSame) = open("?a=$key&j=$keyToken")
+      assertEquals("auth_ok", type(next(inSame)))
+      assertEquals("broadcast_status", type(next(inSame)))
+      wsSame.close(1000, null)
       wsKey.close(1000, null)
+      val end = System.currentTimeMillis() + 5000
+      while (BroadcastSessionHub.broadcastState.value.connectedViewers > 0 && System.currentTimeMillis() < end) Thread.sleep(20)
 
       // 2) Yanlis anahtar: onay bekler; reddedilince auth_denied ve baglanti kapanir.
       val (_, inWrong) = open("?a=00000000000000000000000000000000")
@@ -417,12 +437,14 @@ class ExampleRobolectricTest {
       server.resolvePendingViewer(BroadcastSessionHub.pendingViewerRequests.value.single().id, approved = true)
       val ok = org.json.JSONObject(next(inNone))
       assertEquals("auth_ok", ok.getString("type"))
+      assertTrue(ok.getBoolean("onay"))
       val token = ok.getString("j")
       assertEquals("broadcast_status", type(next(inNone)))
       wsNone.close(1000, null)
 
       // 4) Jetonla yeniden baglanan sekme tekrar onay beklemez.
       val (wsToken, inToken) = open("?j=$token")
+      assertEquals("auth_ok", type(next(inToken)))
       assertEquals("broadcast_status", type(next(inToken)))
       wsToken.close(1000, null)
       assertTrue(BroadcastSessionHub.pendingViewerRequests.value.isEmpty())
@@ -595,12 +617,124 @@ class ExampleRobolectricTest {
     assertTrue(client.offerPacket(byteArrayOf(3), key = false))
     assertFalse(client.offerPacket(byteArrayOf(4), key = false))
     assertTrue(client.offerPacket(byteArrayOf(5), key = false)) // atlandi (anahtar bekleniyor), istek tekrar edilmez
+    // Kuyruk doluyken gelen anahtar kare atilmaz: eski kareler bosaltilir, anahtar kare kuyruga girer.
+    assertTrue(client.offerPacket(byteArrayOf(6), key = true))
+    val queued = ch.tryReceive().getOrNull() as io.ktor.websocket.Frame.Binary
+    assertEquals(6, queued.data[0].toInt())
+    assertTrue(ch.tryReceive().isFailure)
+    assertEquals(3, client.droppedDeltas) // 4 (kuyruk dolu) + bosaltilan 2 ve 3
+    assertTrue(client.offerPacket(byteArrayOf(7), key = false)) // anahtardan sonra ara kare yine akar
     client.offerConfig("{}")
     assertEquals("{}", client.takeConfig())
     assertEquals(null, client.takeConfig())
 
     assertTrue(LanSignalingServer.isLoopbackAddress("127.0.0.1"))
     assertFalse(LanSignalingServer.isLoopbackAddress("192.168.1.20"))
+  }
+
+  @Test
+  fun admission_firstBoardDirectOthersNeedTabletApproval() {
+    val key = "e2020083f616dd50c04ce5715acd1e21"
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { key })
+    try {
+      val t = 10_000_000L
+      // Hic tahta yok: anahtarla ilk baglanan dogrudan.
+      assertEquals(LanSignalingServer.Admission.DIRECT_FIRST, server.admissionDecision(keyValid = true, token = null, otherViewers = 0, nowMs = t))
+      // Anahtar da jeton da yok: onay.
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(keyValid = false, token = null, otherViewers = 0, nowMs = t))
+      // Bilinmeyen jeton tek basina yetmez.
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(false, "ffffffffffffffffffffffffffffffff", 0, t))
+      // Bir tahta bagliyken anahtar yetmez: onay.
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(keyValid = true, token = null, otherViewers = 1, nowMs = t))
+
+      val tok = server.issueToken()
+      // Bilinen jeton, koltugu hic kullanilmamis, baska tahta yok: ilk baglanan.
+      assertEquals(LanSignalingServer.Admission.DIRECT_FIRST, server.admissionDecision(false, tok, 0, t))
+      // Koltugu bagli: baska tahta varken de dogrudan (yenileme / kablo gecisi).
+      server.seatEnter(tok, t)
+      assertEquals(LanSignalingServer.Admission.DIRECT_RECONNECT, server.admissionDecision(false, tok, 1, t))
+      // Ayrildi: 90 sn icinde doner dogrudan; sonra baska tahta bagliysa onay.
+      server.seatLeave(tok, t)
+      assertEquals(LanSignalingServer.Admission.DIRECT_RECONNECT, server.admissionDecision(false, tok, 1, t + 30_000L))
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(true, tok, 1, t + LanSignalingServer.SEAT_GRACE_MS + 1_000L))
+
+      // /usbvideo: bagli koltugun jetonu ya da kablodaki bilgisayardan, USB /ws bagliyken anahtar.
+      val live = server.issueToken()
+      assertFalse(server.isUsbVideoAuthorized(null, live, loopback = false))
+      server.seatEnter(live)
+      assertTrue(server.isUsbVideoAuthorized(null, live, loopback = false))
+      server.seatLeave(live)
+      assertFalse(server.isUsbVideoAuthorized(null, live, loopback = false))
+      assertFalse(server.isUsbVideoAuthorized(key, null, loopback = true))
+      server.setUsbViewerCountForTest(1)
+      assertTrue(server.isUsbVideoAuthorized(key, null, loopback = true))
+      assertFalse(server.isUsbVideoAuthorized(key, null, loopback = false))
+      assertFalse(server.isUsbVideoAuthorized("00000000000000000000000000000000", null, loopback = true))
+
+      // Tahtadan teshis satirlari: dakikada en cok 60.
+      repeat(60) { assertTrue(server.allowDiag("c1", t)) }
+      assertFalse(server.allowDiag("c1", t + 1_000L))
+      assertTrue(server.allowDiag("c1", t + 61_000L))
+      assertTrue(server.allowDiag("c2", t))
+    } finally {
+      server.release()
+    }
+  }
+
+  @Test
+  fun bridgeViewer_secondBoardWaitsForTabletApproval() {
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
+    fun session(id: String, inbox: MutableList<String>) = object : com.example.server.ViewerSession {
+      override val clientId: String = LanSignalingServer.REMOTE_CLIENT_PREFIX + id
+      override suspend fun sendText(raw: String) { inbox.add(raw) }
+    }
+    fun waitUntil(cond: () -> Boolean) {
+      val end = System.currentTimeMillis() + 5000
+      while (!cond() && System.currentTimeMillis() < end) Thread.sleep(20)
+      assertTrue(cond())
+    }
+    fun pendingFor(id: String) = BroadcastSessionHub.pendingViewerRequests.value.firstOrNull { it.id.endsWith(id) }
+    val in1 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val in2 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val in3 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val in4 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    try {
+      // Ilk tahta dogrudan kaydedilir.
+      server.admitBridgeViewer(session("b1", in1))
+      assertEquals(1, server.remoteViewerCount())
+
+      // Ikincisi tablette onay bekler; onaylaninca kaydedilir.
+      server.admitBridgeViewer(session("b2", in2))
+      waitUntil { pendingFor("b2") != null && in2.any { it.contains("auth_pending") } }
+      assertEquals(1, server.remoteViewerCount())
+      server.resolvePendingViewer(pendingFor("b2")!!.id, approved = true)
+      waitUntil { server.remoteViewerCount() == 2 }
+      assertTrue(in2.any { it.contains("\"auth_ok\"") && it.contains("\"onay\":true") })
+
+      // Ucuncusu reddedilir: kaydedilmez.
+      server.admitBridgeViewer(session("b3", in3))
+      waitUntil { pendingFor("b3") != null }
+      server.resolvePendingViewer(pendingFor("b3")!!.id, approved = false)
+      waitUntil { in3.any { it.contains("auth_denied") } }
+      assertEquals(2, server.remoteViewerCount())
+
+      // Bekleyen varken diger tahtalar ayrilirsa (site koprusunde sayfa yenileme) bekleyen onaysiz girer.
+      server.admitBridgeViewer(session("b4", in4))
+      waitUntil { pendingFor("b4") != null }
+      server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "b1")
+      server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "b2")
+      waitUntil { server.remoteViewerCount() == 1 && pendingFor("b4") == null }
+    } finally {
+      server.release()
+    }
+  }
+
+  @Test
+  fun viewerDiag_protocolRoundTrip() {
+    assertEquals("""{"type":"diag","m":"usb hata"}""", SignalingProtocol.encode(WsProtocolMessage.ViewerDiag("usb hata")))
+    assertEquals(WsProtocolMessage.ViewerDiag("x"), SignalingProtocol.decode("""{"type":"diag","m":"x"}"""))
+    val long = "a".repeat(1000)
+    assertEquals(SignalingProtocol.MAX_DIAG_LENGTH, (SignalingProtocol.decode("""{"type":"diag","m":"$long"}""") as WsProtocolMessage.ViewerDiag).text.length)
   }
 
   @Test

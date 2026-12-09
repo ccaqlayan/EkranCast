@@ -10,6 +10,7 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.util.Log
 import android.view.Surface
+import com.example.data.AppLog
 import com.example.model.StreamQualityConfig
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicReference
@@ -181,8 +182,33 @@ class UsbVideoStreamer(
     }
   }
 
+  // Kayit ozeti icin sayaclar (kodlayici is parcaciginda degisir).
+  private var statFrames = 0
+  private var statKeys = 0
+  private var statBytes = 0L
+  private var statDropped = 0
+  private var statKeyRequests = 0
+  private var statSinceMs = 0L
+
+  private fun maybeLogSummary(now: Long) {
+    if (statSinceMs == 0L) statSinceMs = now
+    if (now - statSinceMs < 10_000L) return
+    AppLog.i(
+      "usbgoruntu",
+      "ozet ${(now - statSinceMs) / 1000}sn: kare $statFrames, anahtar $statKeys, ${statBytes / 1024} KB, " +
+        "kuyruk dolu $statDropped, anahtar istegi $statKeyRequests, istemci ${UsbVideoHub.snapshot().size}, ${encW}x$encH",
+    )
+    statFrames = 0
+    statKeys = 0
+    statBytes = 0L
+    statDropped = 0
+    statKeyRequests = 0
+    statSinceMs = now
+  }
+
   fun requestKeyframe() {
     handler.post {
+      statKeyRequests++
       val now = System.currentTimeMillis()
       if (now - lastKeyRequestMs < 250L && keyRequested) return@post
       lastKeyRequestMs = now
@@ -221,7 +247,7 @@ class UsbVideoStreamer(
     try {
       if (!released && UsbVideoHub.hasClients()) encodeFrame(f)
     } catch (t: Throwable) {
-      Log.w(TAG, "USB kare kodlanamadi", t)
+      AppLog.w("usbgoruntu", "kare kodlanamadi", t)
       releaseCodec()
     } finally {
       f.release()
@@ -275,9 +301,10 @@ class UsbVideoStreamer(
       encH = h
       csd = null
       keyRequested = true
+      AppLog.i("usbgoruntu", "kodlayici kuruldu ${w}x$h, $fps fps, ${bitrateBps / 1000} kbps (${mc.name})")
       true
     } catch (t: Throwable) {
-      Log.w(TAG, "USB kodlayici kurulamadi ($w x $h)", t)
+      AppLog.w("usbgoruntu", "kodlayici kurulamadi (${w}x$h)", t)
       releaseCodec()
       false
     }
@@ -301,6 +328,7 @@ class UsbVideoStreamer(
     if (csd?.contentEquals(spsPps) == true && configJson == json) return
     csd = spsPps
     configJson = json
+    AppLog.i("usbgoruntu", "ayar tahtaya: $json")
     for (c in UsbVideoHub.snapshot()) c.offerConfig(json)
   }
 
@@ -328,6 +356,11 @@ class UsbVideoStreamer(
             val packet = buildUsbVideoPacket(payload, key, info.presentationTimeUs)
             var dropped = false
             for (c in UsbVideoHub.snapshot()) if (!c.offerPacket(packet, key)) dropped = true
+            statFrames++
+            if (key) statKeys++
+            statBytes += packet.size
+            if (dropped) statDropped++
+            maybeLogSummary(System.currentTimeMillis())
             if (dropped) requestKeyframe()
           }
         }
@@ -339,7 +372,7 @@ class UsbVideoStreamer(
     }
 
     override fun onError(mc: MediaCodec, e: MediaCodec.CodecException) {
-      Log.w(TAG, "USB kodlayici hatasi", e)
+      AppLog.w("usbgoruntu", "kodlayici hatasi", e)
       if (mc === codec) releaseCodec()
     }
 

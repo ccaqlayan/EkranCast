@@ -239,6 +239,7 @@ class WebRtcBroadcastEngine(
 
   fun startCapture(permissionResultData: Intent) {
     if (isStarted) return
+    com.example.data.AppLog.i("webrtc", "ekran yakalama basliyor")
 
     refreshPhysicalDisplayMetrics()
 
@@ -518,6 +519,7 @@ class WebRtcBroadcastEngine(
           object : PeerConnection.Observer {
             override fun onSignalingChange(state: PeerConnection.SignalingState?) = Unit
             override fun onIceConnectionChange(state: PeerConnection.IceConnectionState?) {
+              com.example.data.AppLog.i("webrtc", "tahta ${clientId.removePrefix("kopru:").take(8)} ICE $state")
               if (state == PeerConnection.IceConnectionState.CONNECTED) {
                 adaptiveObserver?.requestImmediateFrame()
               }
@@ -724,11 +726,11 @@ class WebRtcBroadcastEngine(
     override fun onCreateSuccess(desc: SessionDescription?) = Unit
     override fun onSetSuccess() = Unit
     override fun onCreateFailure(error: String?) {
-      Log.w(TAG, "$label basarisiz: $error")
+      com.example.data.AppLog.w("webrtc", "$label basarisiz: $error")
       onFailure?.invoke()
     }
     override fun onSetFailure(error: String?) {
-      Log.w(TAG, "$label basarisiz: $error")
+      com.example.data.AppLog.w("webrtc", "$label basarisiz: $error")
       onFailure?.invoke()
     }
   }

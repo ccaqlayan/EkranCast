@@ -1,6 +1,7 @@
 package com.example.server
 
 import com.example.data.AnnotationSyncEngine
+import com.example.data.AppLog
 import com.example.data.BroadcastSessionHub
 import com.example.data.PendingViewerRequest
 import com.example.model.SignalingProtocol
@@ -249,6 +250,8 @@ class LanSignalingServer(
   }
 
   fun unregisterViewer(clientId: String) {
+    // Onay bekleyen koprü izleyicisi ayrildi: beklemesi biter.
+    bridgePending.remove(clientId)?.complete(false)
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
     BroadcastSessionHub.clearBoardInking(clientId)
@@ -256,6 +259,83 @@ class LanSignalingServer(
       removed.shutdown()
       BroadcastSessionHub.updateConnectedViewers(sessions.size)
       signalingBridge?.onClientDisconnected(clientId)
+      // Site koprusunde sayfa yenilenince eski baglantinin "gitti"si yenisinin "geldi"sinden sonra gelir.
+      // Bagli baska tahta kalmadiysa bekleyen koprü izleyicisi artik "ilk baglanan"dir: onaysiz girer.
+      if (sessions.isEmpty() && admitting.get() == 0) {
+        for ((id, d) in bridgePending) {
+          if (d.complete(true)) AppLog.i("baglanti", "koprü tahta ${shortId(id)}: baska tahta kalmadi, onaysiz girdi")
+        }
+      }
+    }
+  }
+
+  /** Onay bekleyen site koprusu izleyicileri (id -> karar). */
+  private val bridgePending = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+  private fun shortId(clientId: String) = clientId.removePrefix(REMOTE_CLIENT_PREFIX).take(8)
+
+  /**
+   * Site koprusunden gelen izleyici (tahta). Tablete bagli tahta yoksa dogrudan kaydedilir; varsa tablette
+   * Izin ver / Reddet sorulur (baska siniftaki hatirlanan tahta habersiz baglanamasin).
+   */
+  fun admitBridgeViewer(session: ViewerSession) {
+    val id = session.clientId
+    val direct = synchronized(admissionLock) {
+      val d = sessions.size + admitting.get() == 0
+      if (d) admitting.incrementAndGet()
+      d
+    }
+    if (direct) {
+      try {
+        registerViewer(session)
+      } finally {
+        admitting.decrementAndGet()
+      }
+      AppLog.i("baglanti", "koprü tahta ${shortId(id)} girdi: ilk baglanan")
+      return
+    }
+    val others = sessions.size
+    val decision = CompletableDeferred<Boolean>()
+    val accepted = synchronized(pendingDecisions) {
+      if (pendingDecisions.size >= MAX_PENDING_APPROVALS) {
+        false
+      } else {
+        pendingDecisions[id] = decision
+        true
+      }
+    }
+    if (!accepted) {
+      AppLog.i("baglanti", "koprü tahta ${shortId(id)} reddedildi: bekleyen istek cok")
+      serverScope.launch { runCatching { session.sendText("""{"type":"auth_denied","reason":"mesgul"}""") } }
+      return
+    }
+    bridgePending[id] = decision
+    // Karar ile kayit arasinda oteki tahta ayrildiysa bu izleyici artik ilk baglanandir.
+    if (sessions.isEmpty() && admitting.get() == 0) decision.complete(true)
+    serverScope.launch {
+      AppLog.i("baglanti", "koprü tahta ${shortId(id)} onay istiyor (bagli: $others)")
+      BroadcastSessionHub.addPendingViewerRequest(
+        PendingViewerRequest(id, "site köprüsü", "Site üzerinden" + if (others > 0) " · şu an $others tahta bağlı" else ""),
+      )
+      val approved = try {
+        runCatching { session.sendText("""{"type":"auth_pending"}""") }
+        withTimeoutOrNull(APPROVAL_TIMEOUT_MS) { decision.await() }
+      } finally {
+        pendingDecisions.remove(id)
+        BroadcastSessionHub.removePendingViewerRequest(id)
+      }
+      // "gitti" bekleme kaydini once kaldirdiysa izleyici ayrilmistir: kaydedilmez.
+      val stillHere = bridgePending.remove(id) != null
+      if (!stillHere) return@launch
+      if (approved == true) {
+        AppLog.i("baglanti", "koprü tahta ${shortId(id)} onaylandi")
+        runCatching { session.sendText(authOkMessage(issueToken(), approved = true)) }
+        registerViewer(session)
+      } else {
+        AppLog.i("baglanti", "koprü tahta ${shortId(id)} onaylanmadi")
+        val reason = if (approved == null) "zaman_asimi" else "reddedildi"
+        runCatching { session.sendText("""{"type":"auth_denied","reason":"$reason"}""") }
+      }
     }
   }
 
@@ -275,6 +355,7 @@ class LanSignalingServer(
   fun remoteViewerCount(): Int = sessions.keys.count { it.startsWith(REMOTE_CLIENT_PREFIX) }
 
   fun unregisterAllRemoteViewers() {
+    for (id in bridgePending.keys.toList()) bridgePending.remove(id)?.complete(false)
     val remoteIds = sessions.keys.filter { it.startsWith(REMOTE_CLIENT_PREFIX) }
     for (id in remoteIds) {
       unregisterViewer(id)
@@ -308,6 +389,7 @@ class LanSignalingServer(
         engine = created
         boundPort = candidatePort
         BroadcastSessionHub.updatePort(candidatePort)
+        AppLog.i("sunucu", "yerel sunucu acildi, port $candidatePort")
         startOutboundFanout()
         return candidatePort
       } catch (t: Throwable) {
@@ -358,31 +440,79 @@ class LanSignalingServer(
           val clientId = UUID.randomUUID().toString()
           val accessKey = call.request.queryParameters["a"]
           val approvalToken = call.request.queryParameters["j"]
-          if (!isAuthorized(accessKey, approvalToken)) {
-            val address = call.request.local.remoteAddress
-            val browser = describeBrowser(call.request.headers["User-Agent"]) +
-              if (isLoopbackAddress(address)) " · USB kablo" else ""
-            val newToken = awaitViewerApproval(this, clientId, address, browser) ?: return@webSocket
-            send(authOkMessage(newToken))
-          }
-          val ktorSession = object : ViewerSession {
-            override val clientId: String = clientId
-            override suspend fun sendText(raw: String) {
-              send(raw)
+          val address = call.request.local.remoteAddress
+          val short = clientId.take(8)
+          val route = if (isLoopbackAddress(address)) "USB" else "LAN"
+          // Ilk baglanan anahtar/jetonla dogrudan girer; baska tarayici bagliyken yeni istek tablette onaya duser.
+          // Ayni tahtanin yeniden baglanmasi (sayfa yenileme, USB<->Wi-Fi gecisi) koltuk jetonuyla onaysiz gecer.
+          // Karar ile kayit arasinda (auth_ok gonderilirken) gelen ikinci "ilk" baglanti da onaya dussun diye
+          // dogrudan girenler kayit olana kadar [admitting] sayacinda tutulur.
+          var seatToken: String? = null
+          val direct: Admission = synchronized(admissionLock) {
+            val d = admissionDecision(
+              keyValid = isKeyValid(accessKey),
+              token = approvalToken,
+              otherViewers = sessions.size + admitting.get(),
+              nowMs = System.currentTimeMillis(),
+            )
+            if (d != Admission.NEEDS_APPROVAL) {
+              admitting.incrementAndGet()
+              val t = if (!approvalToken.isNullOrEmpty() && approvalToken in approvedTokens) {
+                approvalToken
+              } else {
+                newApprovalToken().also { approvedTokens.add(it) }
+              }
+              seatEnter(t)
+              seatToken = t
             }
-            override suspend fun close() {
-              this@webSocket.close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Izleyici yetisemedi"))
-            }
+            d
           }
-          registerViewer(ktorSession)
-          val viaUsb = isLoopbackAddress(call.request.local.remoteAddress)
-          if (viaUsb) usbViewerCount.incrementAndGet()
-          sessions[clientId]?.let { outbox ->
-            outbox.offer(usbHostMessage(BroadcastSessionHub.isUsbHostAttached.value))
-            if (viaUsb) lanAddressMessage()?.let { outbox.offer(it) }
-          }
-
+          var admitHeld = direct != Admission.NEEDS_APPROVAL
+          val openedAt = System.currentTimeMillis()
+          val viaUsb = isLoopbackAddress(address)
+          var registered = false
           try {
+            if (direct != Admission.NEEDS_APPROVAL) {
+              AppLog.i("baglanti", "tahta $short $route $address girdi: " +
+                if (direct == Admission.DIRECT_RECONNECT) "yeniden baglanma" else "ilk baglanan (anahtar/jeton)")
+              send(authOkMessage(seatToken!!, approved = false))
+            } else {
+              val others = sessions.size
+              val browser = describeBrowser(call.request.headers["User-Agent"]) +
+                (if (viaUsb) " · USB kablo" else "") +
+                (if (others > 0) " · şu an $others tahta bağlı" else "")
+              AppLog.i("baglanti", "tahta $short $route $address onay istiyor (bagli: $others) · $browser")
+              val newToken = awaitViewerApproval(this, clientId, address, browser)
+              if (newToken == null) {
+                AppLog.i("baglanti", "tahta $short onaylanmadi")
+                return@webSocket
+              }
+              AppLog.i("baglanti", "tahta $short tablette onaylandi")
+              seatEnter(newToken)
+              seatToken = newToken
+              send(authOkMessage(newToken, approved = true))
+            }
+            val ktorSession = object : ViewerSession {
+              override val clientId: String = clientId
+              override suspend fun sendText(raw: String) {
+                send(raw)
+              }
+              override suspend fun close() {
+                this@webSocket.close(CloseReason(CloseReason.Codes.TRY_AGAIN_LATER, "Izleyici yetisemedi"))
+              }
+            }
+            registerViewer(ktorSession)
+            registered = true
+            if (admitHeld) {
+              admitting.decrementAndGet()
+              admitHeld = false
+            }
+            if (viaUsb) usbViewerCount.incrementAndGet()
+            sessions[clientId]?.let { outbox ->
+              outbox.offer(usbHostMessage(BroadcastSessionHub.isUsbHostAttached.value))
+              if (viaUsb) lanAddressMessage()?.let { outbox.offer(it) }
+            }
+
             for (frame in incoming) {
               if (frame is Frame.Text) {
                 val raw = frame.readText()
@@ -390,18 +520,33 @@ class LanSignalingServer(
               }
             }
           } finally {
-            if (viaUsb) usbViewerCount.decrementAndGet()
+            if (admitHeld) admitting.decrementAndGet()
+            if (registered && viaUsb) usbViewerCount.decrementAndGet()
+            seatToken?.let { seatLeave(it) }
+            diagBudget.remove(clientId)
             unregisterViewer(clientId)
+            if (registered) {
+              AppLog.i("baglanti", "tahta $short ayrildi (${(System.currentTimeMillis() - openedAt) / 1000} sn)")
+            }
           }
         }
 
         // USB kablo (adb forward) ile bagli tahtaya H.264 goruntu. Kalem iletileri beklemesin diye /ws'ten ayri.
-        // Onay /ws uzerinden alinir; burada yalnizca anahtar ya da onay jetonu kabul edilir.
+        // Onay /ws uzerinden alinir; burada bagli bir koltugun jetonu ya da (eski sayfalar icin) kablodaki
+        // bilgisayardan, USB /ws bagliyken anahtar/jeton kabul edilir.
         webSocket("/usbvideo") {
-          if (!isAuthorized(call.request.queryParameters["a"], call.request.queryParameters["j"])) {
+          val address = call.request.local.remoteAddress
+          if (!isUsbVideoAuthorized(
+              accessKey = call.request.queryParameters["a"],
+              token = call.request.queryParameters["j"],
+              loopback = isLoopbackAddress(address),
+            )
+          ) {
+            AppLog.i("usbgoruntu", "reddedildi ($address)")
             close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "yetkisiz"))
             return@webSocket
           }
+          AppLog.i("usbgoruntu", "goruntu baglantisi acildi ($address)")
           val out = Channel<Frame>(capacity = USB_VIDEO_QUEUE)
           val client = UsbWebSocketClient(out)
           val sender = launch {
@@ -421,22 +566,95 @@ class LanSignalingServer(
             UsbVideoHub.unregister(client)
             out.close()
             sender.cancel()
+            AppLog.i("usbgoruntu", "goruntu baglantisi kapandi ($address) · kuyrukta atilan ara kare ${client.droppedDeltas}")
           }
         }
       }
     }
   }
 
-  /** Anahtar (karekodla/hatirlanan tabletle gelen) ya da daha once onaylanmis jeton varsa onaysiz girilir. */
-  internal fun isAuthorized(accessKey: String?, approvalToken: String?): Boolean {
+  /** Anahtar (karekodla/hatirlanan tabletle gelen) ya da daha once onaylanmis jeton gecerli mi? */
+  internal fun isAuthorized(accessKey: String?, approvalToken: String?): Boolean =
+    isKeyValid(accessKey) || isKnownToken(approvalToken)
+
+  internal fun isKeyValid(accessKey: String?): Boolean {
     val expected = accessKeyProvider()
-    if (!accessKey.isNullOrEmpty() && expected != null &&
+    return !accessKey.isNullOrEmpty() && expected != null &&
       MessageDigest.isEqual(accessKey.toByteArray(), expected.toByteArray())
-    ) {
+  }
+
+  private fun isKnownToken(token: String?): Boolean = !token.isNullOrEmpty() && token in approvedTokens
+
+  /** Bir tahtanin (jetonun) bagli oldugu /ws sayisi ve son ayrildigi an. */
+  private class Seat(var connected: Int = 0, var lastSeenMs: Long = 0L)
+
+  private val seats = HashMap<String, Seat>()
+  private val admissionLock = Any()
+  private val admitting = AtomicInteger(0)
+
+  internal enum class Admission { DIRECT_FIRST, DIRECT_RECONNECT, NEEDS_APPROVAL }
+
+  /**
+   * Giris kurali: bu jetonun tahtasi su an bagli ya da az once ayrildiysa (yenileme, kablo gecisi) dogrudan;
+   * tablete hic tahta bagli degilse gecerli anahtar/jetonla dogrudan (ilk baglanan); aksi halde tablette onay.
+   */
+  internal fun admissionDecision(keyValid: Boolean, token: String?, otherViewers: Int, nowMs: Long): Admission {
+    if (isKnownToken(token) && isSeatActive(token!!, nowMs)) return Admission.DIRECT_RECONNECT
+    if (otherViewers <= 0 && (keyValid || isKnownToken(token))) return Admission.DIRECT_FIRST
+    return Admission.NEEDS_APPROVAL
+  }
+
+  private fun isSeatActive(token: String, nowMs: Long): Boolean = synchronized(seats) {
+    val s = seats[token] ?: return false
+    s.connected > 0 || nowMs - s.lastSeenMs <= SEAT_GRACE_MS
+  }
+
+  private fun isSeatConnected(token: String?): Boolean =
+    !token.isNullOrEmpty() && synchronized(seats) { (seats[token]?.connected ?: 0) > 0 }
+
+  internal fun seatEnter(token: String, nowMs: Long = System.currentTimeMillis()) {
+    synchronized(seats) {
+      val s = seats.getOrPut(token) { Seat() }
+      s.connected++
+      s.lastSeenMs = nowMs
+    }
+  }
+
+  internal fun seatLeave(token: String, nowMs: Long = System.currentTimeMillis()) {
+    synchronized(seats) {
+      val s = seats[token] ?: return
+      if (s.connected > 0) s.connected--
+      s.lastSeenMs = nowMs
+    }
+  }
+
+  /** Test ve koprü icin: onaylanmis bir jeton ekler (uretir). */
+  internal fun issueToken(): String = newApprovalToken().also { approvedTokens.add(it) }
+
+  /**
+   * /usbvideo: onay penceresi gosterilemez. Bagli bir tahtanin jetonu ya da (guncelleme oncesi acik kalmis sayfalar
+   * icin) kablodaki bilgisayardan, bir USB /ws bagliyken gecerli anahtar/jeton kabul edilir.
+   */
+  internal fun isUsbVideoAuthorized(accessKey: String?, token: String?, loopback: Boolean): Boolean {
+    if (isKnownToken(token) && isSeatConnected(token)) return true
+    return loopback && usbViewerCount.get() > 0 && (isKeyValid(accessKey) || isKnownToken(token))
+  }
+
+  /** Tahtadan gelen teshis satirlari: istemci basina dakikada en cok [MAX_DIAG_PER_MINUTE]. */
+  private val diagBudget = ConcurrentHashMap<String, ArrayDeque<Long>>()
+
+  internal fun allowDiag(clientId: String, nowMs: Long = System.currentTimeMillis()): Boolean {
+    val times = diagBudget.getOrPut(clientId) { ArrayDeque() }
+    synchronized(times) {
+      while (times.isNotEmpty() && nowMs - times.first() > 60_000L) times.removeFirst()
+      if (times.size >= MAX_DIAG_PER_MINUTE) return false
+      times.addLast(nowMs)
       return true
     }
-    return !approvalToken.isNullOrEmpty() && approvalToken in approvedTokens
   }
+
+  /** Testler icin: usb /ws sayacini elle ayarlar. */
+  internal fun setUsbViewerCountForTest(n: Int) = usbViewerCount.set(n)
 
   /** Ayni adresten dakikada en cok [MAX_REQUESTS_PER_MINUTE] onay istegi. */
   internal fun allowApprovalRequestFrom(address: String, nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -517,7 +735,9 @@ class LanSignalingServer(
     return bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
   }
 
-  private fun authOkMessage(token: String): String = """{"type":"auth_ok","j":"$token"}"""
+  /** Jeton her girişte verilir; "onay" yalnizca tablette gercekten onaylaninca (tahtada "Onay alindi" yazisi). */
+  private fun authOkMessage(token: String, approved: Boolean): String =
+    if (approved) """{"type":"auth_ok","j":"$token","onay":true}""" else """{"type":"auth_ok","j":"$token"}"""
 
   private val inboundDirect = ConcurrentHashMap<String, InboundDirectState>()
 
@@ -646,6 +866,11 @@ class LanSignalingServer(
       }
       is WsProtocolMessage.InkBusy -> {
         BroadcastSessionHub.setBoardInking(clientId, decoded.on)
+      }
+      is WsProtocolMessage.ViewerDiag -> {
+        if (decoded.text.isNotBlank() && allowDiag(clientId)) {
+          AppLog.i("tahta-" + clientId.removePrefix(REMOTE_CLIENT_PREFIX).take(8), decoded.text)
+        }
       }
       else -> {
         syncEngine.applyIncomingClientMessage(clientId, decoded)
@@ -796,6 +1021,10 @@ class LanSignalingServer(
     private const val APPROVAL_TIMEOUT_MS = 60_000L
     private const val DIRECT_SWITCH_WAIT_MS = 1_000L
     private const val MAX_PENDING_DIRECT_FRAMES = 500
+    private const val MAX_DIAG_PER_MINUTE = 60
+
+    /** Ayrilan tahta bu sure icinde ayni jetonla donerse onaysiz girer (yenileme, USB<->Wi-Fi gecisi). */
+    internal const val SEAT_GRACE_MS = 90_000L
 
     /** Onay ekraninda gosterilecek kisa tarayici adi, or. "Chrome · Windows". */
     internal fun describeBrowser(userAgent: String?): String {
@@ -843,9 +1072,22 @@ internal class UsbWebSocketClient(private val out: Channel<Frame>) : UsbVideoCli
   @Volatile
   private var pendingConfig: String? = null
 
+  /** Kuyruk dolu oldugu ya da anahtar kareye yer acmak icin atilan ara kare sayisi (kayit ozeti icin). */
+  @Volatile
+  var droppedDeltas: Int = 0
+    private set
+
   override fun offerPacket(packet: ByteArray, key: Boolean): Boolean {
     if (needKey && !key) return true
+    if (key) {
+      // Anahtar kare hic atilmaz: kuyrukta bekleyen eski ara kareler bosaltilir (zaten anlamsizlasti).
+      while (true) {
+        val old = out.tryReceive().getOrNull() ?: break
+        if (old is Frame.Binary) droppedDeltas++
+      }
+    }
     if (!out.trySend(Frame.Binary(true, packet)).isSuccess) {
+      if (!key) droppedDeltas++
       needKey = true
       return false
     }

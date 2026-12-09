@@ -1812,6 +1812,7 @@ object WebViewerHtml {
             '<br><span class="pf-text">takılan karede meşgul ' + perfMs(diag.before) + ' / kare ' + perfMs(diag.med) +
             ' · takılma %' + diag.pct.toFixed(1) + '</span>');
         }
+        if (IS_LOCALHOST) row('USB görüntü durumu', usbStatusHtml());
         const chromeVer = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
         row('Cihaz', 'Chrome ' + chromeVer + ' · ' + (navigator.hardwareConcurrency || '?') + ' çekirdek · ' +
           (navigator.deviceMemory ? navigator.deviceMemory + ' GB · ' : '') + 'ekran ' + screen.width + '×' + screen.height +
@@ -2090,10 +2091,207 @@ object WebViewerHtml {
       let usbVideoFailed = false;
       let usbV = null;
       let usbQualitySent = false;
-      const usbStats = { packets: 0, decoded: 0, dropped: 0, bytes: 0, decodeMsSum: 0, decodeN: 0, codec: '', hw: '' };
+      // Tabletin son bildirdigi cozunurluk olcegi (stream_config); USB'de tahta ekranina gore olcek hesabinda kullanilir.
+      let usbLastScale = 0;
+      // Cozucu modlari sirayla denenir: Linux'ta donanim cozucusu (VA-API) takilabilir, yazilim cozucusu yedektir.
+      const USB_MODES = ['no-preference', 'prefer-software'];
+      let usbModeIdx = 0;
+      const usbStats = { packets: 0, decoded: 0, dropped: 0, bytes: 0, decodeMsSum: 0, decodeN: 0, codec: '', hw: '',
+        mode: '', errors: 0, lastError: '', support: '', firstKey: false, firstDecoded: false, firstShown: false, giveUp: '' };
+
+      // ---- Teshis: tahtadaki onemli olaylar tabletteki kayit dosyasina yazilir (adb ile okunur) ----
+      const diagLines = [];
+      let diagQueue = [];
+      let diagReady = false;
+      let diagEnvSent = false;
+      function sendDiag(text) {
+        const line = String(text).slice(0, 380);
+        diagLines.push(Math.round(performance.now() / 1000) + 's ' + line);
+        if (diagLines.length > 30) diagLines.shift();
+        if (diagReady && ws && ws.readyState === WebSocket.OPEN) {
+          sendJson({ type: 'diag', m: line });
+        } else if (diagQueue.length < 30) {
+          diagQueue.push(line);
+        }
+      }
+      // Tablet bu tahtayi kaydetti (ilk durum iletisi geldi): bekleyen teshisler gonderilir.
+      function diagOnRegistered() {
+        diagReady = true;
+        if (!diagEnvSent) {
+          diagEnvSent = true;
+          const cv = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
+          sendDiag('acilis: Chrome ' + cv + ' · ' + (navigator.platform || '?') + ' · ekran ' + screen.width + 'x' +
+            screen.height + ' dpr ' + (window.devicePixelRatio || 1) + ' · localhost ' + IS_LOCALHOST +
+            ' · usbDestek ' + USB_VIDEO_SUPPORTED + ' · VideoDecoder ' + (typeof VideoDecoder) +
+            ' · MSTG ' + (typeof MediaStreamTrackGenerator) + ' · guvenli ' + window.isSecureContext +
+            ' · kopru ' + !!window.EKRANCAST_WS_URL);
+        }
+        const q = diagQueue;
+        diagQueue = [];
+        for (const l of q) sendJson({ type: 'diag', m: l });
+      }
 
       function usbVideoActive() {
         return !!(usbV && usbV.gotConfig);
+      }
+
+      function usbStatsLine() {
+        return 'paket ' + usbStats.packets + ', cozulen ' + usbStats.decoded + ', atilan ' + usbStats.dropped +
+          ', hata ' + usbStats.errors + ', mod ' + (usbStats.mode || '-') +
+          ', kuyruk ' + (usbV && usbV.decoder ? usbV.decoder.decodeQueueSize : '-') +
+          ', readyState ' + video.readyState + ', video ' + video.videoWidth + 'x' + video.videoHeight +
+          ', paused ' + video.paused;
+      }
+
+      // Perf panelindeki "USB goruntu durumu" satiri (ogretmen fotografini gonderebilir).
+      function usbStatusHtml() {
+        if (!USB_VIDEO_SUPPORTED) return perfTag(true, 'bu tarayıcıda USB görüntü yok (WebCodecs)');
+        let st = usbVideoFailed ? perfTag(true, 'bırakıldı → görüntü Wi‑Fi') : (usbVideoActive() ? 'açık' : 'kapalı');
+        st += ' · mod ' + perfEsc(usbStats.mode || '-') + ' · hata ' + perfTag(usbStats.errors > 0, String(usbStats.errors)) +
+          ' · ilk kare çözüldü ' + (usbStats.firstDecoded ? 'evet' : perfTag(true, 'hayır')) +
+          ', ekranda ' + (usbStats.firstShown ? 'evet' : perfTag(true, 'hayır'));
+        if (usbStats.support) st += '<br><span class="pf-text">destek: ' + perfEsc(usbStats.support) + '</span>';
+        if (usbStats.lastError) st += '<br><span class="pf-text">son hata: ' + perfEsc(usbStats.lastError) + '</span>';
+        if (usbStats.giveUp) st += '<br><span class="pf-text">neden: ' + perfEsc(usbStats.giveUp) + '</span>';
+        return st;
+      }
+
+      // Tahta ekranina yetecek olcek: tabletin dogal uzun kenari, son olcek ve gelen ayarin genisliginden bulunur.
+      function usbAutoScale(cfg) {
+        const cur = usbLastScale > 0 ? usbLastScale : 100;
+        const encLong = Math.max(Number(cfg.width) || 0, Number(cfg.height) || 0);
+        if (!encLong) return 100;
+        const nativeLong = encLong * 100 / cur;
+        const boardLong = Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1);
+        const want = 100 * boardLong / nativeLong;
+        return Math.max(40, Math.min(100, Math.ceil(want / 5) * 5));
+      }
+
+      // Goruntu gercekten akarken mi (sayaclar yalnizca o zaman isler)?
+      function usbClockRunning() {
+        return currentBroadcastStatus === 'LIVE' && !isTabletScreenOff;
+      }
+
+      // Saniyede bir: ilk kare gelmediyse cozucu modunu degistir ya da USB goruntusunu birak (Wi-Fi'ye don).
+      function usbTick(s) {
+        if (usbV !== s) return;
+        const now = performance.now();
+        if (!usbClockRunning()) {
+          // Yayin duraklatildi / tablet ekrani kapali: bekleme suresi sayilmaz.
+          if (s.cfgAt) s.cfgAt = now;
+          if (s.keySentAt) s.keySentAt = now;
+          if (s.decodedAt) s.decodedAt = now;
+          return;
+        }
+        if (!s.shown && s.decodedAt && video.videoWidth > 0) {
+          s.shown = true;
+          if (!usbStats.firstShown) {
+            usbStats.firstShown = true;
+            sendDiag('usb ilk kare ekranda: ' + video.videoWidth + 'x' + video.videoHeight);
+          }
+        }
+        if (!s.shown) {
+          if (s.keySentAt && !s.decodedAt && now - s.keySentAt > 3000) {
+            s.keySentAt = 0;
+            if (usbModeIdx < USB_MODES.length - 1) {
+              usbNextMode(s, 'anahtar kareden sonra 3 sn cikti yok');
+              return;
+            }
+          }
+          if (s.decodedAt && now - s.decodedAt > 3000) {
+            usbGiveUp('kare cozuldu ama video bos kaldi (videoWidth 0)');
+            return;
+          }
+          if (s.cfgAt && now - s.cfgAt > 12000) {
+            usbGiveUp('12 sn icinde ekrana kare gelmedi');
+            return;
+          }
+        }
+        if (now >= s.nextStatAt) {
+          const age = now - s.startedAt;
+          s.nextStatAt = now + (age < 60000 ? 10000 : 60000);
+          sendDiag('usb durum: ' + usbStatsLine());
+        }
+      }
+
+      function usbNextMode(s, why) {
+        let i = usbModeIdx + 1;
+        while (i < USB_MODES.length && s.supported && s.supported[USB_MODES[i]] === false) i++;
+        if (i >= USB_MODES.length) {
+          usbGiveUp('denenecek cozucu modu kalmadi (' + why + ')');
+          return;
+        }
+        usbModeIdx = i;
+        sendDiag('usb cozucu modu -> ' + USB_MODES[i] + ' (' + why + ')');
+        s.needKey = true;
+        setTimeout(() => { if (usbV === s && s.cfg) usbOpenDecoder(s); }, 50);
+      }
+
+      // USB goruntusu bu tahtada calismiyor: kalem ve ses kabloda kalir, goruntu Wi-Fi'den (WebRTC) gelir.
+      function usbGiveUp(reason) {
+        if (usbVideoFailed) return;
+        usbStats.giveUp = reason;
+        sendDiag('usb goruntu birakildi, Wi-Fi goruntusune geciliyor: ' + reason + ' · ' + usbStatsLine());
+        usbVideoFailed = true;
+        stopUsbVideo();
+        if (connBadge.className === 'badge live') connText.textContent = transportLabel();
+        showToast("USB görüntüsü bu tahtada çözülemedi; görüntü Wi‑Fi'den geliyor.");
+        const sub = document.getElementById('overlaySubtitle');
+        if (sub && !emptyOverlay.classList.contains('hidden')) {
+          sub.textContent = 'USB görüntüsü bu tahtada çözülemedi; görüntü Wi‑Fi üzerinden bekleniyor…';
+        }
+        requestWebRtcStream(true);
+      }
+
+      // Hangi cozucu modlarinin desteklendigi bir kez sorulur; desteklenmeyen mod atlanir.
+      function usbProbeSupport(s) {
+        if (s.probed || !VideoDecoder.isConfigSupported || !s.cfg) return;
+        s.probed = true;
+        s.supported = {};
+        const base = { codec: s.cfg.codec, codedWidth: s.cfg.width, codedHeight: s.cfg.height };
+        const ask = (mode) => VideoDecoder.isConfigSupported(Object.assign({}, base, { hardwareAcceleration: mode }))
+          .then((r) => !!(r && r.supported), () => null);
+        Promise.all([ask('prefer-hardware'), ask('prefer-software'), ask('no-preference')]).then((res) => {
+          s.supported['prefer-software'] = res[1];
+          s.supported['no-preference'] = res[2];
+          usbStats.hw = res[0] ? 'donanım olabilir' : 'yazılım';
+          usbStats.support = 'donanım ' + res[0] + ', yazılım ' + res[1] + ', serbest ' + res[2];
+          sendDiag('usb destek (' + s.cfg.codec + ' ' + s.cfg.width + 'x' + s.cfg.height + '): ' + usbStats.support);
+          if (usbV !== s) return;
+          if (res[1] === false && res[2] === false) {
+            usbGiveUp('tarayici bu H.264 ayarini cozemiyor (' + s.cfg.codec + ')');
+          } else if (s.supported[USB_MODES[usbModeIdx]] === false) {
+            usbNextMode(s, 'mod desteklenmiyor');
+          }
+        });
+      }
+
+      function usbOpenDecoder(s) {
+        try { if (s.decoder && s.decoder.state !== 'closed') s.decoder.close(); } catch (_) {}
+        s.decoder = null;
+        s.needKey = true;
+        s.keySentAt = 0;
+        const mode = USB_MODES[usbModeIdx];
+        usbStats.mode = mode;
+        let dec = null;
+        try {
+          dec = new VideoDecoder({
+            output: (frame) => usbOnDecoded(s, frame),
+            error: (e) => usbOnDecodeError(s, dec, e)
+          });
+          s.decoder = dec;
+          dec.configure({
+            codec: s.cfg.codec,
+            codedWidth: s.cfg.width,
+            codedHeight: s.cfg.height,
+            optimizeForLatency: true,
+            hardwareAcceleration: mode
+          });
+        } catch (e) {
+          usbOnDecodeError(s, dec, e);
+          return;
+        }
+        usbRequestKey(s);
       }
 
       function startUsbVideo() {
@@ -2107,17 +2305,21 @@ object WebViewerHtml {
         const wsPath = qIdx >= 0 ? wsUrl.slice(0, qIdx) : wsUrl;
         const url = wsPath.slice(0, wsPath.lastIndexOf('/ws')) + '/usbvideo' + (qIdx >= 0 ? wsUrl.slice(qIdx) : '');
         const s = { ws: null, decoder: null, gen: null, writer: null, cfg: null, needKey: true, opened: false,
-          gotConfig: false, lastKeyReq: 0, writes: 0, submitAt: new Map() };
+          gotConfig: false, lastKeyReq: 0, writes: 0, submitAt: new Map(), startedAt: performance.now(),
+          nextStatAt: performance.now() + 10000, cfgAt: 0, keySentAt: 0, decodedAt: 0, shown: false,
+          probed: false, supported: null, tick: null, writeErrLogged: false };
         usbV = s;
         try {
           s.ws = new WebSocket(url);
-        } catch (_) {
+        } catch (e) {
           usbV = null;
           usbVideoFailed = true;
+          sendDiag('usb /usbvideo acilamadi: ' + (e && e.message));
           return false;
         }
+        s.tick = setInterval(() => usbTick(s), 1000);
         s.ws.binaryType = 'arraybuffer';
-        s.ws.onopen = () => { s.opened = true; };
+        s.ws.onopen = () => { s.opened = true; sendDiag('usb /usbvideo acildi'); };
         s.ws.onmessage = (evt) => {
           if (usbV !== s) return;
           if (typeof evt.data === 'string') {
@@ -2128,9 +2330,11 @@ object WebViewerHtml {
           }
           usbHandlePacket(s, evt.data);
         };
-        s.ws.onclose = () => {
+        s.ws.onclose = (evt) => {
           if (usbV !== s) return;
           const neverOpened = !s.opened;
+          sendDiag('usb /usbvideo kapandi: kod ' + (evt && evt.code) + ' ' + ((evt && evt.reason) || '') +
+            (neverOpened ? ' (hic acilmadi)' : '') + ' · ' + usbStatsLine());
           stopUsbVideo();
           // Eski tablet surumu (/usbvideo yok) ya da desteklenmeyen durum: WebRTC'ye don.
           if (neverOpened) usbVideoFailed = true;
@@ -2143,6 +2347,7 @@ object WebViewerHtml {
         const s = usbV;
         usbV = null;
         if (!s) return;
+        if (s.tick) clearInterval(s.tick);
         try { s.ws && s.ws.close(); } catch (_) {}
         try { s.decoder && s.decoder.state !== 'closed' && s.decoder.close(); } catch (_) {}
         try { s.writer && s.writer.close(); } catch (_) {}
@@ -2168,56 +2373,58 @@ object WebViewerHtml {
           pc = null;
         }
         video.srcObject = new MediaStream([s.gen]);
-        video.play().catch(() => {});
+        video.play().catch((e) => sendDiag('usb video.play reddedildi: ' + (e && e.name) + ' ' + (e && e.message)));
       }
 
       function usbConfigure(s, msg) {
+        const prev = s.cfg;
         s.cfg = msg;
         s.gotConfig = true;
         s.needKey = true;
         usbStats.codec = msg.codec || '';
+        sendDiag('usb ayar geldi: ' + msg.codec + ' ' + msg.width + 'x' + msg.height + ' · mod ' + USB_MODES[usbModeIdx] +
+          (prev ? ' (onceki ' + prev.width + 'x' + prev.height + ')' : ''));
+        // Bekleme sureleri her yeni ayarda bastan baslar (kalite istegi kodlayiciyi yeniden kurar).
+        s.cfgAt = performance.now();
+        s.decodedAt = 0;
         usbEnsureOutput(s);
-        try {
-          if (!s.decoder || s.decoder.state === 'closed') {
-            s.decoder = new VideoDecoder({
-              output: (frame) => usbOnDecoded(s, frame),
-              error: () => usbOnDecodeError(s)
-            });
-          }
-          s.decoder.configure({
-            codec: msg.codec,
-            codedWidth: msg.width,
-            codedHeight: msg.height,
-            optimizeForLatency: true,
-            hardwareAcceleration: 'no-preference'
-          });
-        } catch (_) {
-          usbOnDecodeError(s);
-          return;
-        }
-        if (VideoDecoder.isConfigSupported) {
-          VideoDecoder.isConfigSupported({ codec: msg.codec, hardwareAcceleration: 'prefer-hardware' })
-            .then((r) => { usbStats.hw = r && r.supported ? 'donanım olabilir' : 'yazılım'; })
-            .catch(() => {});
-        }
-        usbRequestKey(s);
+        usbProbeSupport(s);
+        usbOpenDecoder(s);
         connBadge.className = 'badge live';
         connText.textContent = transportLabel();
-        if (!usbQualitySent && performance.now() - lastLocalQualityEditAt > 2000) {
-          // Kablo genis: ilk baglantida tam cozunurluk ve yuksek kalite istenir (ayarlardan degistirilebilir).
+        if (!usbQualitySent && (lastLocalQualityEditAt === 0 || performance.now() - lastLocalQualityEditAt > 2000)) {
+          // Kablo genis ama cozme tahtanin isi: tahta ekranina yetecek cozunurluk ve yuksek kalite istenir
+          // (2800 piksellik tableti 1920 piksellik tahtada yazilimla cozmek eski islemciye agir gelir).
           usbQualitySent = true;
-          sendJson({ type: 'stream_config', resolutionScale: 100, fps: 30, quality: 85 });
+          const scale = usbAutoScale(msg);
+          sendDiag('usb kalite istegi: olcek ' + scale + ' (tablet olcegi ' + (usbLastScale || '?') + ', ekran ' +
+            screen.width + 'x' + screen.height + ' dpr ' + (window.devicePixelRatio || 1) + ')');
+          sendJson({ type: 'stream_config', resolutionScale: scale, fps: 30, quality: 85 });
         }
       }
 
-      function usbOnDecodeError(s) {
-        if (usbV !== s) return;
-        try { s.decoder && s.decoder.state !== 'closed' && s.decoder.close(); } catch (_) {}
+      function usbOnDecodeError(s, dec, e) {
+        if (usbV !== s || (dec && s.decoder !== dec)) return;
+        const text = e ? ((e.name || 'Hata') + ': ' + (e.message || String(e))) : 'bilinmeyen hata';
+        usbStats.errors++;
+        usbStats.lastError = text;
+        const now = performance.now();
+        s.errTimes = (s.errTimes || []).filter((t) => now - t < 10000);
+        s.errTimes.push(now);
+        sendDiag('usb cozucu hatasi (' + USB_MODES[usbModeIdx] + '): ' + text);
+        try { if (s.decoder && s.decoder.state !== 'closed') s.decoder.close(); } catch (_) {}
         s.decoder = null;
         s.needKey = true;
-        if (s.cfg) {
-          setTimeout(() => { if (usbV === s && s.cfg) usbConfigure(s, s.cfg); }, 50);
+        if (!s.cfg) return;
+        if (usbModeIdx < USB_MODES.length - 1) {
+          usbNextMode(s, 'cozucu hatasi');
+          return;
         }
+        if (s.errTimes.length >= 3) {
+          usbGiveUp('yazilim cozucusu de hata veriyor: ' + text);
+          return;
+        }
+        setTimeout(() => { if (usbV === s && s.cfg && !s.decoder) usbOpenDecoder(s); }, 300);
       }
 
       function usbHandlePacket(s, buf) {
@@ -2242,14 +2449,25 @@ object WebViewerHtml {
           s.submitAt.set(ts, performance.now());
           if (s.submitAt.size > 60) s.submitAt.clear();
           d.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data: new Uint8Array(buf, 9) }));
-        } catch (_) {
-          usbOnDecodeError(s);
+          if (key && !s.decodedAt && !s.keySentAt) s.keySentAt = performance.now();
+          if (key && !usbStats.firstKey) {
+            usbStats.firstKey = true;
+            sendDiag('usb ilk anahtar kare cozucuye verildi: ' + (buf.byteLength - 9) + ' bayt');
+          }
+        } catch (e) {
+          usbOnDecodeError(s, d, e);
         }
       }
 
       function usbOnDecoded(s, frame) {
         if (usbV !== s || !s.writer) { frame.close(); return; }
         usbStats.decoded++;
+        if (!s.decodedAt) s.decodedAt = performance.now();
+        if (!usbStats.firstDecoded) {
+          usbStats.firstDecoded = true;
+          sendDiag('usb ilk kare cozuldu: ' + frame.codedWidth + 'x' + frame.codedHeight + ' ' + (frame.format || '?') +
+            ' · mod ' + USB_MODES[usbModeIdx]);
+        }
         const t0 = s.submitAt.get(frame.timestamp);
         if (t0 !== undefined) {
           usbStats.decodeMsSum += performance.now() - t0;
@@ -2259,7 +2477,13 @@ object WebViewerHtml {
         if (s.writes > 1) { usbStats.dropped++; frame.close(); return; }
         s.writes++;
         const firstFrame = video.videoWidth === 0;
-        s.writer.write(frame).then(() => { s.writes--; }, () => { s.writes--; });
+        s.writer.write(frame).then(() => { s.writes--; }, (e) => {
+          s.writes--;
+          if (!s.writeErrLogged) {
+            s.writeErrLogged = true;
+            sendDiag('usb kare videoya yazilamadi: ' + (e && e.name) + ' ' + (e && e.message));
+          }
+        });
         if (firstFrame) setTimeout(onVideoDimensionsReady, 60);
       }
 
@@ -2332,6 +2556,7 @@ object WebViewerHtml {
 
         pc.onconnectionstatechange = () => {
           if (!pc) return;
+          sendDiag('webrtc ' + pc.connectionState);
           if (pc.connectionState === 'connected') {
             connBadge.className = 'badge live';
             connText.textContent = transportLabel();
@@ -2395,7 +2620,8 @@ object WebViewerHtml {
             if (msg.j) {
               try { authTokenStore().setItem(AUTH_TOKEN_KEY, String(msg.j)); } catch (_) {}
             }
-            showAuthOverlay('Tablete Bağlanılıyor...', 'Onay alındı.', true);
+            // Jeton her giriste gelir; "Onay alindi" yalnizca tablette gercekten onaylaninca gosterilir.
+            if (msg.onay) showAuthOverlay('Tablete Bağlanılıyor...', 'Onay alındı.', true);
             break;
           }
           case 'auth_denied': {
@@ -2421,6 +2647,7 @@ object WebViewerHtml {
             break;
           }
           case 'stream_config': {
+            if (Number(msg.resolutionScale) > 0) usbLastScale = Number(msg.resolutionScale);
             if (performance.now() - lastLocalQualityEditAt > 350) {
               updateQualityUiLabels(
                 msg.resolutionScale || 75,
@@ -2431,6 +2658,7 @@ object WebViewerHtml {
             break;
           }
           case 'broadcast_status': {
+            if (!diagReady) diagOnRegistered();
             applyBroadcastStatusUi(msg.status || 'READY');
             break;
           }
@@ -2593,6 +2821,14 @@ object WebViewerHtml {
         if (window.EKRANCAST_WS_URL) return window.EKRANCAST_WS_URL;
         const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const params = [];
+        // USB<->Wi-Fi gecisinde sayfa tahtanin jetonunu #j= ile tasir: tablet ayni tahtayi tanir, yeniden onay sormaz.
+        const tokenMatch = /(?:^#|&)j=([0-9a-f]{32})/.exec(location.hash || '');
+        if (tokenMatch) {
+          try { authTokenStore().setItem(AUTH_TOKEN_KEY, tokenMatch[1]); } catch (_) {}
+          if (!/(?:^#|&)a=/.test(location.hash || '')) {
+            try { history.replaceState(null, '', location.pathname + location.search); } catch (_) {}
+          }
+        }
         const keyMatch = /(?:^#|&)a=([0-9a-f]{32})/.exec(location.hash || '');
         let accessKey = keyMatch ? keyMatch[1] : null;
         if (accessKey) {
@@ -2650,6 +2886,7 @@ object WebViewerHtml {
         };
 
         ws.onclose = () => {
+          diagReady = false;
           if (authDenied) {
             // Tablet reddetti: kendiliginden yeniden istek gonderilmez (tablete istek yagmasin).
             if (pingTimer) clearInterval(pingTimer);
@@ -2749,6 +2986,13 @@ object WebViewerHtml {
         try { return sessionStorage.getItem(ACCESS_KEY_KEY); } catch (_) { return null; }
       }
 
+      // Tahtanin tabletteki jetonu adrese eklenir: karsi sayfa ayni tahta sayilir, ikinci tahta gibi onaya dusmez.
+      function usbTokenPart() {
+        let t = null;
+        try { t = authTokenStore().getItem(AUTH_TOKEN_KEY); } catch (_) {}
+        return t && t.length === 32 && /^[0-9a-f]{32}/.test(t) ? '&j=' + t : '';
+      }
+
       function usbNavigate(url) {
         if (usbNavigating) return;
         usbNavigating = true;
@@ -2761,7 +3005,7 @@ object WebViewerHtml {
       function usbReturnFromWifi() {
         if (IS_LOCALHOST || !usbCameFromCable || window.EKRANCAST_WS_URL) return;
         const key = usbAccessKey();
-        usbNavigate(USB_PAGE_BASE + '#' + (key ? 'a=' + key + '&' : '') + 'tam=1');
+        usbNavigate(USB_PAGE_BASE + '#' + (key ? 'a=' + key + '&' : '') + 'tam=1' + usbTokenPart());
       }
 
       // USB sayfasi: baglanti koptukca (ws.onclose) cagrilir.
@@ -2775,7 +3019,7 @@ object WebViewerHtml {
         const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 2500);
         fetch(target.base + 'health', { mode: 'no-cors', cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
           .then(() => {
-            usbNavigate(target.base + '#a=' + target.key + '&tam=1&usb=1');
+            usbNavigate(target.base + '#a=' + target.key + '&tam=1&usb=1' + usbTokenPart());
           })
           .catch(() => {})
           .then(() => { clearTimeout(timer); usbLanProbing = false; });

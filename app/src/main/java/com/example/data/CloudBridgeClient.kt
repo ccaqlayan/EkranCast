@@ -569,6 +569,7 @@ class CloudBridgeClient(
   ) {
     synchronized(bridgeLock) {
       if (activeBridgeWs === webSocket) {
+        AppLog.i("kopru", "site koprusu koptu (kod ${code ?: "-"}${failureError?.let { " · $it" } ?: ""})")
         activeBridgeWs = null
         isBridgeReady = false
         BroadcastSessionHub.lanServer.unregisterAllRemoteViewers()
@@ -591,6 +592,7 @@ class CloudBridgeClient(
     val json = runCatching { JSONObject(text) }.getOrNull() ?: return
     when (json.optString("t")) {
       "hazir" -> {
+        AppLog.i("kopru", "site koprusu hazir")
         isBridgeReady = true
         onReady()
       }
@@ -604,7 +606,8 @@ class CloudBridgeClient(
               sendBridgeViewerMessage(viewerId, raw)
             }
           }
-          BroadcastSessionHub.lanServer.registerViewer(session)
+          // Tablete bagli tahta varsa ikinci tahta tablette onaya duser.
+          BroadcastSessionHub.lanServer.admitBridgeViewer(session)
         }
       }
       "ileti" -> {
@@ -619,6 +622,7 @@ class CloudBridgeClient(
         val viewerId = json.optString("i").trim()
         if (viewerId.isNotEmpty()) {
           val clientId = "${LanSignalingServer.REMOTE_CLIENT_PREFIX}$viewerId"
+          AppLog.i("kopru", "tahta ayrildi ${viewerId.take(8)}")
           BroadcastSessionHub.lanServer.unregisterViewer(clientId)
         }
       }

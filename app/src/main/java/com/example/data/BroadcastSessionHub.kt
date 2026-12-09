@@ -126,11 +126,15 @@ object BroadcastSessionHub {
   /** Yerel adresten (adb yonlendirmesi) bir istek geldi. */
   fun noteUsbHostSeen() {
     usbHostSeenUntilMs = nowMs() + USB_HOST_TIMEOUT_MS
+    if (!_isUsbHostAttached.value) AppLog.i("usb", "USB bilgisayar takildi (EkranCast USB programi yokluyor)")
     _isUsbHostAttached.value = true
   }
 
   private fun pruneUsbHost() {
-    if (_isUsbHostAttached.value && nowMs() > usbHostSeenUntilMs) _isUsbHostAttached.value = false
+    if (_isUsbHostAttached.value && nowMs() > usbHostSeenUntilMs) {
+      _isUsbHostAttached.value = false
+      AppLog.i("usb", "USB bilgisayar yoklamasi kesildi (kablo cikti ya da program kapandi)")
+    }
   }
 
   init {
@@ -338,6 +342,10 @@ object BroadcastSessionHub {
   }
 
   fun setStatus(status: BroadcastStatus, errorMessage: String? = null) {
+    val previous = _broadcastState.value.status
+    if (previous != status || errorMessage != null) {
+      AppLog.i("yayin", "durum $previous -> $status" + (errorMessage?.let { " · $it" } ?: ""))
+    }
     if (status == BroadcastStatus.READY) {
       _isAudioStreamEnabled.value = false
       _isTabletScreenOn.value = true
@@ -429,6 +437,7 @@ object BroadcastSessionHub {
   }
 
   fun updateConnectedViewers(count: Int) {
+    if (_broadcastState.value.connectedViewers != count.coerceAtLeast(0)) AppLog.i("yayin", "bagli tahta sayisi $count")
     _broadcastState.update { current ->
       current.copy(
         connectedViewers = count.coerceAtLeast(0),

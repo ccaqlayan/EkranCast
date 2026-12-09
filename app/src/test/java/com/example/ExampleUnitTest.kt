@@ -18,6 +18,27 @@ import org.junit.Test
 class ExampleUnitTest {
 
   @Test
+  fun `app log formats lines and keeps only the newest log files`() {
+    val t = java.util.Calendar.getInstance().apply { set(2026, 11, 10, 9, 5, 7); set(java.util.Calendar.MILLISECOND, 42) }.timeInMillis
+    assertEquals("09:05:07.042 [usb] a b", com.example.data.AppLog.formatLine(t, "usb", "a\nb"))
+    assertEquals("ekrancast-20261210.log", com.example.data.AppLog.fileNameFor(t))
+    val names = (1..9).map { "ekrancast-2026120$it.log" } + listOf("baska.txt", "ekrancast-x.log")
+    val del = com.example.data.AppLog.filesToDelete(names, 7)
+    assertEquals(listOf("ekrancast-20261202.log", "ekrancast-20261201.log"), del)
+  }
+
+  @Test
+  fun `viewer html has usb decoder fallback diagnostics and token handoff`() {
+    val html = com.example.server.WebViewerHtml.buildHtml()
+    for (needle in listOf(
+      "'prefer-software'", "function usbGiveUp", "isConfigSupported", "type: 'diag'", "function usbAutoScale",
+      "'&j=' + t", "msg.onay", "USB görüntü durumu", "12 sn icinde ekrana kare gelmedi",
+    )) {
+      assertTrue("eksik: $needle", html.contains(needle))
+    }
+  }
+
+  @Test
   fun `stream quality config calculates lower bitrates for fast low-data settings`() {
     val ultraFast = StreamQualityConfig(resolutionScalePercent = 50, fps = 30, qualityPercent = 50).sanitized()
     val balanced = StreamQualityConfig(resolutionScalePercent = 75, fps = 30, qualityPercent = 75).sanitized()
