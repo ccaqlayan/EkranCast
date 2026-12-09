@@ -341,6 +341,16 @@ object BroadcastSessionHub {
     onLanServerStateChanged()
   }
 
+  /**
+   * Ana ekrandaki yayin suresinin baslangici: yayin canliya gecince yazilir, duraklatip surdurunce korunur,
+   * yayin bitince (READY/ERROR) silinir.
+   */
+  internal fun liveSinceFor(previous: BroadcastStatus, next: BroadcastStatus, since: Long?, now: Long): Long? = when (next) {
+    BroadcastStatus.LIVE -> if (previous == BroadcastStatus.LIVE || previous == BroadcastStatus.PAUSED) since ?: now else now
+    BroadcastStatus.PAUSED -> since
+    else -> null
+  }
+
   fun setStatus(status: BroadcastStatus, errorMessage: String? = null) {
     val previous = _broadcastState.value.status
     if (previous != status || errorMessage != null) {
@@ -359,6 +369,7 @@ object BroadcastSessionHub {
         status = status,
         errorMessage = errorMessage,
         isAudioStreamEnabled = if (status == BroadcastStatus.READY) false else current.isAudioStreamEnabled,
+        liveSinceMs = liveSinceFor(current.status, status, current.liveSinceMs, nowMs()),
       )
     }
     if (status != BroadcastStatus.LIVE) {

@@ -11,12 +11,6 @@ enum class StrokeAuthor {
   BROWSER,
 }
 
-enum class StageBackdropMode {
-  STUDIO_GRID,
-  DARK_SLATE,
-  WHITEBOARD,
-}
-
 data class NormalizedPoint(
   val x: Float,
   val y: Float,
@@ -97,6 +91,8 @@ data class BroadcastState(
   val latencyMs: Int? = null,
   val errorMessage: String? = null,
   val isAudioStreamEnabled: Boolean = false,
+  /** Yayinin canliya gectigi an (System.nanoTime tabanli ms); ana ekrandaki sure icin. Yayin yokken null. */
+  val liveSinceMs: Long? = null,
 ) {
   val streamUrl: String?
     get() = localIp?.let { "http://$it:$port" }

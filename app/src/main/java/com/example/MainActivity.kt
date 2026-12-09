@@ -20,7 +20,6 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -69,9 +69,6 @@ import com.example.ui.BroadcastStudioViewModel
 import com.example.ui.components.BroadcastControlOverlay
 import com.example.ui.components.ConnectBoardDialog
 import com.example.ui.components.ConnectionDiagnosticsDialog
-import com.example.ui.components.CustomColorPickerDialog
-import com.example.ui.components.FloatingDrawingToolbar
-import com.example.ui.components.LiveAnnotationCanvas
 import com.example.ui.theme.EkranCastTheme
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -200,13 +197,7 @@ fun BroadcastStudioRoute(
   val context = LocalContext.current
   val pendingViewerRequests by BroadcastSessionHub.pendingViewerRequests.collectAsStateWithLifecycle()
   val broadcastState by viewModel.broadcastState.collectAsStateWithLifecycle()
-  val strokes by viewModel.strokes.collectAsStateWithLifecycle()
-  val tabletStrokes = remember(strokes) {
-    strokes.filter { it.author == com.example.model.StrokeAuthor.TABLET }
-  }
-  val brushSettings by viewModel.brushSettings.collectAsStateWithLifecycle()
   val streamQuality by viewModel.streamQuality.collectAsStateWithLifecycle()
-  val stageState by viewModel.stageState.collectAsStateWithLifecycle()
   val hasOverlayPermission by viewModel.hasOverlayPermission.collectAsStateWithLifecycle()
   val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
   val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
@@ -412,14 +403,6 @@ fun BroadcastStudioRoute(
       }
   }
 
-  val photoPickerLauncher = rememberLauncherForActivityResult(
-    contract = ActivityResultContracts.PickVisualMedia(),
-  ) { uri ->
-    if (uri != null) {
-      viewModel.setImportedImageUri(uri)
-    }
-  }
-
   val handleStartBroadcast = {
     if (broadcastState.status == BroadcastStatus.PAUSED) {
       launchMediaProjectionPrompt()
@@ -500,182 +483,50 @@ fun BroadcastStudioRoute(
     val isTabletLayout = maxWidth >= 560.dp
     val isCompactHeight = maxHeight < 420.dp
 
-    if (isTabletLayout) {
-      // TABLET LAYOUT (>= 560.dp):
-      // Full-bleed interactive canvas stage in the background + Top Command Bar & 2-Column Dashboard + Bottom Toolbar
-      LiveAnnotationCanvas(
-        strokes = tabletStrokes,
-        backdropMode = stageState.backdropMode,
-        importedImageUri = stageState.importedImageUri,
-        onPointerDown = viewModel::onStagePointerDown,
-        onPointerMove = viewModel::onStagePointerMove,
-        onPointerUp = viewModel::onStagePointerUp,
-        modifier = Modifier.fillMaxSize(),
+    // Tek duzen: ortalanmis, en fazla ~960 dp genislikte, kaydirilabilir ana ekran.
+    Box(
+      contentAlignment = Alignment.TopCenter,
+      modifier = Modifier
+        .fillMaxSize()
+        .verticalScroll(rememberScrollState())
+        .windowInsetsPadding(WindowInsets.safeDrawing)
+        .padding(
+          horizontal = if (isTabletLayout) 24.dp else 16.dp,
+          vertical = if (isCompactHeight) 8.dp else 16.dp,
+        ),
+    ) {
+      BroadcastControlOverlay(
+        broadcastState = broadcastState,
+        streamQuality = streamQuality,
+        hasOverlayPermission = hasOverlayPermission,
+        isAccessibilityEnabled = isAccessibilityEnabled,
+        isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
+        cloudBridgeState = cloudBridgeState,
+        onCopyUrl = handleCopyUrl,
+        onRefreshIp = viewModel::refreshNetworkIp,
+        onOpenConnectBoard = viewModel::openConnectBoardModal,
+        onOpenConnectionDiagnostics = viewModel::openConnectionDiagnostics,
+        onTabletNameChange = viewModel::updateTabletName,
+        onRememberBoardsChange = viewModel::setRememberBoardsEnabled,
+        onRequestResetRememberedBoards = { showResetRememberedBoardsDialog = true },
+        onRequestOverlayPermission = { openOverlayPermissionSettings() },
+        onRequestAccessibilityPermission = { openAccessibilityPermissionSettings() },
+        onRequestBatteryOptimizationPermission = { openBatteryOptimizationSettings(continueToStartAfterReturn = false) },
+        onResolutionScaleChange = viewModel::setResolutionScalePercent,
+        onFpsChange = viewModel::setStreamFps,
+        onQualityPercentChange = viewModel::setQualityPercent,
+        onApplyPreset = viewModel::applyStreamPreset,
+        onStartBroadcast = handleStartBroadcast,
+        onStopBroadcast = viewModel::stopBroadcast,
+        onToggleAudioStream = handleToggleAudioStream,
+        isFloatingButtonHidden = isFloatingButtonHidden,
+        onFloatingButtonHiddenChange = viewModel::setFloatingButtonHidden,
+        inkingHoldMs = inkingHoldMs,
+        onInkingHoldChange = viewModel::setInkingHoldMs,
+        modifier = Modifier
+          .widthIn(max = 960.dp)
+          .fillMaxWidth(),
       )
-
-      Box(
-        modifier = Modifier
-          .fillMaxSize()
-          .windowInsetsPadding(WindowInsets.safeDrawing)
-          .padding(
-            start = 20.dp,
-            end = 20.dp,
-            top = if (isCompactHeight) 6.dp else 12.dp,
-            bottom = if (isCompactHeight) 64.dp else 88.dp,
-          ),
-      ) {
-        Column(
-          modifier = Modifier
-            .align(Alignment.TopCenter)
-            .verticalScroll(rememberScrollState()),
-        ) {
-          BroadcastControlOverlay(
-            broadcastState = broadcastState,
-            streamQuality = streamQuality,
-            hasOverlayPermission = hasOverlayPermission,
-            isAccessibilityEnabled = isAccessibilityEnabled,
-            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-            isExpanded = stageState.isControlPanelExpanded,
-            importedImageUri = stageState.importedImageUri,
-            cloudBridgeState = cloudBridgeState,
-            onToggleExpand = viewModel::setControlPanelExpanded,
-            onCopyUrl = handleCopyUrl,
-            onRefreshIp = viewModel::refreshNetworkIp,
-            onOpenConnectBoard = viewModel::openConnectBoardModal,
-            onOpenConnectionDiagnostics = viewModel::openConnectionDiagnostics,
-            onTabletNameChange = viewModel::updateTabletName,
-            onRememberBoardsChange = viewModel::setRememberBoardsEnabled,
-            onRequestResetRememberedBoards = { showResetRememberedBoardsDialog = true },
-            onRequestOverlayPermission = { openOverlayPermissionSettings() },
-            onRequestAccessibilityPermission = { openAccessibilityPermissionSettings() },
-            onRequestBatteryOptimizationPermission = { openBatteryOptimizationSettings(continueToStartAfterReturn = false) },
-            onResolutionScaleChange = viewModel::setResolutionScalePercent,
-            onFpsChange = viewModel::setStreamFps,
-            onQualityPercentChange = viewModel::setQualityPercent,
-            onApplyPreset = viewModel::applyStreamPreset,
-            onStartBroadcast = handleStartBroadcast,
-            onStopBroadcast = viewModel::stopBroadcast,
-            onToggleAudioStream = handleToggleAudioStream,
-            isFloatingButtonHidden = isFloatingButtonHidden,
-            onFloatingButtonHiddenChange = viewModel::setFloatingButtonHidden,
-            inkingHoldMs = inkingHoldMs,
-            onInkingHoldChange = viewModel::setInkingHoldMs,
-            onImportImage = {
-              photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              )
-            },
-            onClearImage = { viewModel.setImportedImageUri(null) },
-            onCycleBackdrop = viewModel::cycleBackdropMode,
-          )
-        }
-      }
-
-      FloatingDrawingToolbar(
-        selectedTool = brushSettings.selectedTool,
-        selectedColorHex = brushSettings.selectedColorHex,
-        strokeScale = brushSettings.strokeScale,
-        isEphemeralMode = brushSettings.isEphemeralMode,
-        canUndo = tabletStrokes.isNotEmpty(),
-        onSelectTool = viewModel::selectTool,
-        onToggleEphemeralMode = viewModel::toggleEphemeralMode,
-        onSelectColorHex = viewModel::selectColorHex,
-        onOpenCustomColorPicker = { viewModel.setColorPickerDialogOpen(true) },
-        onStrokeScaleChange = viewModel::setStrokeScale,
-        onUndo = viewModel::undoLastStroke,
-        onClearAll = viewModel::clearAllStrokes,
-        isCompactHeight = isCompactHeight,
-        modifier = Modifier
-          .align(Alignment.BottomCenter)
-          .windowInsetsPadding(WindowInsets.navigationBars)
-          .padding(horizontal = 20.dp, vertical = if (isCompactHeight) 6.dp else 12.dp),
-      )
-    } else {
-      // PHONE LAYOUT (< 560.dp):
-      // Structured 3-part vertical layout: Top Bar + Scrollable Main Area (with Stage) + Fixed Bottom Toolbar
-      Column(
-        verticalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-          .fillMaxSize()
-          .windowInsetsPadding(WindowInsets.safeDrawing)
-          .padding(horizontal = 16.dp, vertical = 10.dp),
-      ) {
-        Column(
-          modifier = Modifier
-            .weight(1f)
-            .fillMaxWidth()
-            .verticalScroll(rememberScrollState()),
-        ) {
-          BroadcastControlOverlay(
-            broadcastState = broadcastState,
-            streamQuality = streamQuality,
-            hasOverlayPermission = hasOverlayPermission,
-            isAccessibilityEnabled = isAccessibilityEnabled,
-            isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
-            isExpanded = stageState.isControlPanelExpanded,
-            importedImageUri = stageState.importedImageUri,
-            cloudBridgeState = cloudBridgeState,
-            onToggleExpand = viewModel::setControlPanelExpanded,
-            onCopyUrl = handleCopyUrl,
-            onRefreshIp = viewModel::refreshNetworkIp,
-            onOpenConnectBoard = viewModel::openConnectBoardModal,
-            onOpenConnectionDiagnostics = viewModel::openConnectionDiagnostics,
-            onTabletNameChange = viewModel::updateTabletName,
-            onRememberBoardsChange = viewModel::setRememberBoardsEnabled,
-            onRequestResetRememberedBoards = { showResetRememberedBoardsDialog = true },
-            onRequestOverlayPermission = { openOverlayPermissionSettings() },
-            onRequestAccessibilityPermission = { openAccessibilityPermissionSettings() },
-            onRequestBatteryOptimizationPermission = { openBatteryOptimizationSettings(continueToStartAfterReturn = false) },
-            onResolutionScaleChange = viewModel::setResolutionScalePercent,
-            onFpsChange = viewModel::setStreamFps,
-            onQualityPercentChange = viewModel::setQualityPercent,
-            onApplyPreset = viewModel::applyStreamPreset,
-            onStartBroadcast = handleStartBroadcast,
-            onStopBroadcast = viewModel::stopBroadcast,
-            onToggleAudioStream = handleToggleAudioStream,
-            isFloatingButtonHidden = isFloatingButtonHidden,
-            onFloatingButtonHiddenChange = viewModel::setFloatingButtonHidden,
-            inkingHoldMs = inkingHoldMs,
-            onInkingHoldChange = viewModel::setInkingHoldMs,
-            onImportImage = {
-              photoPickerLauncher.launch(
-                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-              )
-            },
-            onClearImage = { viewModel.setImportedImageUri(null) },
-            onCycleBackdrop = viewModel::cycleBackdropMode,
-            phoneStageContent = {
-              LiveAnnotationCanvas(
-                strokes = tabletStrokes,
-                backdropMode = stageState.backdropMode,
-                importedImageUri = stageState.importedImageUri,
-                onPointerDown = viewModel::onStagePointerDown,
-                onPointerMove = viewModel::onStagePointerMove,
-                onPointerUp = viewModel::onStagePointerUp,
-                modifier = Modifier.fillMaxSize(),
-              )
-            },
-          )
-        }
-
-        FloatingDrawingToolbar(
-          selectedTool = brushSettings.selectedTool,
-          selectedColorHex = brushSettings.selectedColorHex,
-          strokeScale = brushSettings.strokeScale,
-          isEphemeralMode = brushSettings.isEphemeralMode,
-          canUndo = tabletStrokes.isNotEmpty(),
-          onSelectTool = viewModel::selectTool,
-          onToggleEphemeralMode = viewModel::toggleEphemeralMode,
-          onSelectColorHex = viewModel::selectColorHex,
-          onOpenCustomColorPicker = { viewModel.setColorPickerDialogOpen(true) },
-          onStrokeScaleChange = viewModel::setStrokeScale,
-          onUndo = viewModel::undoLastStroke,
-          onClearAll = viewModel::clearAllStrokes,
-          modifier = Modifier
-            .fillMaxWidth()
-            .padding(top = 10.dp),
-        )
-      }
     }
   }
 
@@ -764,14 +615,6 @@ fun BroadcastStudioRoute(
           Text(stringResource(R.string.dialog_cancel))
         }
       },
-    )
-  }
-
-  if (stageState.isColorPickerDialogOpen) {
-    CustomColorPickerDialog(
-      initialHex = brushSettings.selectedColorHex,
-      onDismiss = { viewModel.setColorPickerDialogOpen(false) },
-      onConfirmHex = viewModel::selectColorHex,
     )
   }
 

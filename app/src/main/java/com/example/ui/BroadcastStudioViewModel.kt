@@ -17,19 +17,12 @@ import com.example.data.CloudBridgeUiState
 import com.example.data.ConnectionDiagnosticsRunner
 import com.example.data.ConnectionDiagnosticsState
 import com.example.data.NetworkAddressDetector
-import com.example.model.AnnotationStroke
 import com.example.model.BroadcastState
 import com.example.model.BroadcastStatus
-import com.example.model.DrawingTool
-import com.example.model.NormalizedPoint
-import com.example.model.SharedBrushSettings
-import com.example.model.StageBackdropMode
 import com.example.model.StreamQualityConfig
-import com.example.model.StrokeAuthor
 import com.example.service.RemoteTouchAccessibilityService
 import com.example.service.ScreenBroadcastService
 import com.example.ui.components.ConnectBoardModalState
-import java.util.UUID
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,13 +31,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-data class StudioStageUiState(
-  val backdropMode: StageBackdropMode = StageBackdropMode.STUDIO_GRID,
-  val importedImageUri: Uri? = null,
-  val isControlPanelExpanded: Boolean = true,
-  val isColorPickerDialogOpen: Boolean = false,
-)
-
 class BroadcastStudioViewModel(application: Application) : AndroidViewModel(application) {
 
   private val networkDetector = NetworkAddressDetector(application)
@@ -52,8 +38,6 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   private val cloudBridgeClient = BroadcastSessionHub.initCloudBridge(application)
 
   val broadcastState: StateFlow<BroadcastState> = BroadcastSessionHub.broadcastState
-  val strokes: StateFlow<List<AnnotationStroke>> = BroadcastSessionHub.syncEngine.strokes
-  val brushSettings: StateFlow<SharedBrushSettings> = BroadcastSessionHub.brushSettings
   val streamQuality: StateFlow<StreamQualityConfig> = BroadcastSessionHub.streamQuality
   val hasOverlayPermission: StateFlow<Boolean> = BroadcastSessionHub.hasOverlayPermission
   val isAccessibilityEnabled: StateFlow<Boolean> = BroadcastSessionHub.isAccessibilityEnabled
@@ -64,16 +48,12 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
 
   private val prefs = application.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
 
-  private val _stageState = MutableStateFlow(StudioStageUiState())
-  val stageState: StateFlow<StudioStageUiState> = _stageState.asStateFlow()
-
   private val _connectBoardModalState = MutableStateFlow(ConnectBoardModalState())
   val connectBoardModalState: StateFlow<ConnectBoardModalState> = _connectBoardModalState.asStateFlow()
 
   private val _diagnosticsState = MutableStateFlow<ConnectionDiagnosticsState?>(null)
   val diagnosticsState: StateFlow<ConnectionDiagnosticsState?> = _diagnosticsState.asStateFlow()
 
-  private var activeTabletStrokeId: String? = null
   private var pairingJob: Job? = null
   private var diagnosticsJob: Job? = null
 
@@ -415,22 +395,6 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     cloudBridgeClient.resetRememberedBoards(onComplete)
   }
 
-  fun selectTool(tool: DrawingTool) {
-    BroadcastSessionHub.selectTool(tool)
-  }
-
-  fun selectColorHex(hex: String) {
-    BroadcastSessionHub.selectColorHex(hex)
-  }
-
-  fun setStrokeScale(scale: Float) {
-    BroadcastSessionHub.setStrokeScale(scale)
-  }
-
-  fun toggleEphemeralMode() {
-    BroadcastSessionHub.setEphemeralMode(!brushSettings.value.isEphemeralMode)
-  }
-
   fun setResolutionScalePercent(scalePercent: Int) {
     BroadcastSessionHub.setResolutionScalePercent(scalePercent)
   }
@@ -453,98 +417,11 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     )
   }
 
-  fun cycleBackdropMode() {
-    _stageState.update { current ->
-      val next = when (current.backdropMode) {
-        StageBackdropMode.STUDIO_GRID -> StageBackdropMode.DARK_SLATE
-        StageBackdropMode.DARK_SLATE -> StageBackdropMode.WHITEBOARD
-        StageBackdropMode.WHITEBOARD -> StageBackdropMode.STUDIO_GRID
-      }
-      current.copy(backdropMode = next)
-    }
-  }
-
-  fun setImportedImageUri(uri: Uri?) {
-    _stageState.update { it.copy(importedImageUri = uri) }
-  }
-
-  fun setControlPanelExpanded(expanded: Boolean) {
-    _stageState.update { it.copy(isControlPanelExpanded = expanded) }
-  }
-
-  fun setColorPickerDialogOpen(open: Boolean) {
-    _stageState.update { it.copy(isColorPickerDialogOpen = open) }
-  }
-
-  fun onStagePointerDown(normalizedPoint: NormalizedPoint, forceEraser: Boolean = false) {
-    val brush = brushSettings.value
-    if (forceEraser || brush.selectedTool == DrawingTool.ERASER) {
-      activeTabletStrokeId?.let { id ->
-        BroadcastSessionHub.syncEngine.finishStroke(id)
-        activeTabletStrokeId = null
-      }
-      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint, onlyAuthor = StrokeAuthor.TABLET)
-      return
-    }
-    startNewTabletStroke(normalizedPoint, brush)
-  }
-
-  fun onStagePointerMove(normalizedPoint: NormalizedPoint, forceEraser: Boolean = false) {
-    val brush = brushSettings.value
-    if (forceEraser || brush.selectedTool == DrawingTool.ERASER) {
-      activeTabletStrokeId?.let { id ->
-        BroadcastSessionHub.syncEngine.finishStroke(id)
-        activeTabletStrokeId = null
-      }
-      BroadcastSessionHub.syncEngine.eraseAt(normalizedPoint, onlyAuthor = StrokeAuthor.TABLET)
-      return
-    }
-    val strokeId = activeTabletStrokeId
-    if (strokeId == null) {
-      startNewTabletStroke(normalizedPoint, brush)
-      return
-    }
-    BroadcastSessionHub.syncEngine.appendPoint(
-      id = strokeId,
-      point = normalizedPoint,
-    )
-  }
-
-  fun onStagePointerUp() {
-    val strokeId = activeTabletStrokeId ?: return
-    BroadcastSessionHub.syncEngine.finishStroke(strokeId)
-    activeTabletStrokeId = null
-  }
-
-  private fun startNewTabletStroke(normalizedPoint: NormalizedPoint, brush: SharedBrushSettings) {
-    val strokeId = "t_${UUID.randomUUID().toString().take(8)}"
-    activeTabletStrokeId = strokeId
-    val normalizedWidth = (brush.strokeScale / 900f).coerceIn(0.002f, 0.04f)
-    BroadcastSessionHub.syncEngine.startStroke(
-      id = strokeId,
-      author = StrokeAuthor.TABLET,
-      tool = brush.selectedTool,
-      colorHex = brush.selectedColorHex,
-      normalizedWidth = normalizedWidth,
-      startPoint = normalizedPoint,
-      ephemeral = brush.isEphemeralMode,
-    )
-  }
-
-  fun undoLastStroke() {
-    BroadcastSessionHub.syncEngine.undoLastStroke(onlyAuthor = StrokeAuthor.TABLET)
-  }
-
-  fun clearAllStrokes() {
-    BroadcastSessionHub.syncEngine.clearAll()
-  }
-
   fun startBroadcastWithPermission(resultData: Intent) {
     val app = getApplication<Application>()
     BroadcastSessionHub.setStatus(BroadcastStatus.STARTING)
     val startIntent = ScreenBroadcastService.createStartIntent(app, resultData)
     ContextCompat.startForegroundService(app, startIntent)
-    _stageState.update { it.copy(isControlPanelExpanded = false) }
   }
 
   fun onProjectionPermissionDenied(message: String) {
@@ -560,7 +437,6 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     ScreenBroadcastService.stopActiveBroadcast()
     runCatching { app.startService(ScreenBroadcastService.createStopIntent(app)) }
     BroadcastSessionHub.setStatus(BroadcastStatus.READY)
-    _stageState.update { it.copy(isControlPanelExpanded = true) }
   }
 
   override fun onCleared() {

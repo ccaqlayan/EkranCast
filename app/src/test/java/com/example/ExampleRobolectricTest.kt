@@ -1,8 +1,10 @@
 package com.example
 
 import android.content.Context
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -220,7 +222,7 @@ class ExampleRobolectricTest {
   }
 
   @Test
-  fun `studio UI toggles ephemeral mode and displays overlay and accessibility prompts`() {
+  fun `studio home screen shows broadcast card, quality presets and permission prompts without drawing stage`() {
     composeTestRule.setContent {
       EkranCastTheme {
         BroadcastStudioRoute()
@@ -229,23 +231,49 @@ class ExampleRobolectricTest {
     composeTestRule.waitForIdle()
 
     composeTestRule.onNodeWithTag("broadcast_control_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("home_hero_card").assertIsDisplayed()
+    composeTestRule.onNodeWithTag("toggle_broadcast_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("connect_board_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onNodeWithTag("main_audio_toggle_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("grant_overlay_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("grant_accessibility_button").performScrollTo().assertIsDisplayed()
+    composeTestRule.onAllNodesWithTag("cloud_bridge_status_text").assertCountEquals(1)
 
-    // On phone layout (< 560.dp), stream quality presets live inside the Settings sheet
-    composeTestRule.onNodeWithTag("settings_button").performScrollTo().performClick()
+    // Cizim sahnesi ve kalem cubugu ana ekranda yok
+    composeTestRule.onAllNodesWithTag("tool_ephemeral_button").assertCountEquals(0)
+    composeTestRule.onAllNodesWithTag("stage_canvas").assertCountEquals(0)
+
+    // Tek satir kalite secimi
+    composeTestRule.onNodeWithTag("home_preset_balanced").performScrollTo().performClick()
     composeTestRule.waitForIdle()
-    composeTestRule.onNodeWithTag("preset_ultra_fast_button").performScrollTo().performClick()
+    assertEquals(75, BroadcastSessionHub.streamQuality.value.resolutionScalePercent)
+    composeTestRule.onNodeWithTag("home_preset_fast").performScrollTo().performClick()
     composeTestRule.waitForIdle()
     assertEquals(50, BroadcastSessionHub.streamQuality.value.resolutionScalePercent)
     assertEquals(50, BroadcastSessionHub.streamQuality.value.qualityPercent)
+
+    // "Ayrıntılı" ayarlari acar; ayrintili on ayarlar orada
+    composeTestRule.onNodeWithTag("home_quality_more").performScrollTo().performClick()
+    composeTestRule.waitForIdle()
+    composeTestRule.onNodeWithTag("preset_ultra_fast_button").performScrollTo().assertIsDisplayed()
     composeTestRule.onNodeWithTag("close_settings_button").performClick()
     composeTestRule.waitForIdle()
+  }
 
-    assertFalse(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
-    composeTestRule.onNodeWithTag("tool_ephemeral_button").performClick()
-    composeTestRule.waitForIdle()
-    assertTrue(BroadcastSessionHub.brushSettings.value.isEphemeralMode)
+  @Test
+  fun liveSinceAndDurationFormatting() {
+    val r = BroadcastStatus.READY
+    val l = BroadcastStatus.LIVE
+    val p = BroadcastStatus.PAUSED
+    assertEquals(1000L, BroadcastSessionHub.liveSinceFor(r, l, null, 1000L))
+    assertEquals(1000L, BroadcastSessionHub.liveSinceFor(l, l, 1000L, 5000L))
+    assertEquals(1000L, BroadcastSessionHub.liveSinceFor(l, p, 1000L, 5000L))
+    assertEquals(1000L, BroadcastSessionHub.liveSinceFor(p, l, 1000L, 9000L))
+    assertEquals(null, BroadcastSessionHub.liveSinceFor(l, r, 1000L, 9000L))
+    assertEquals(9000L, BroadcastSessionHub.liveSinceFor(BroadcastStatus.STARTING, l, 1000L, 9000L))
+    assertEquals("00:00", com.example.ui.components.formatLiveDuration((0).toLong()))
+    assertEquals("12:41", com.example.ui.components.formatLiveDuration((12 * 60 + 41).toLong()))
+    assertEquals("1:02:03", com.example.ui.components.formatLiveDuration((3723).toLong()))
   }
 
   @Test

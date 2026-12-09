@@ -166,4 +166,24 @@
     <string name="viewer_approval_allow">İzin ver</string>
     <string name="viewer_approval_deny">Reddet</string>
     <string name="notif_approval_channel_name">Bağlantı onayları</string>
+    <!-- Ana ekran (1.0.36) -->
+    <string name="home_ready_title">Yayına hazır</string>
+    <string name="home_ready_subtitle">Yayını başlatın, ardından tahtada kodu okutun ya da adresi yazın.</string>
+    <string name="home_no_network_title">Yerel ağ bekleniyor</string>
+    <string name="home_no_network_subtitle">Tableti okulun Wi‑Fi ağına bağlayın ya da USB kabloyla tahtaya takın.</string>
+    <string name="home_starting_title">Yayın başlatılıyor…</string>
+    <string name="home_live_title">Canlı yayında</string>
+    <string name="home_paused_title">Yayın duraklatıldı</string>
+    <string name="home_viewers">%1$d tahta bağlı</string>
+    <string name="home_no_viewers">Tahta bekleniyor</string>
+    <string name="home_usb_chip">USB kablo</string>
+    <string name="home_audio_title">Video sesi</string>
+    <string name="home_audio_on">Ses tahtadan çıkıyor</string>
+    <string name="home_audio_off">Kapalı</string>
+    <string name="home_audio_hint">Açınca video ve medya sesi tahtadan çıkar, tablet sessize alınır.</string>
+    <string name="home_quality_label">Görüntü</string>
+    <string name="home_quality_fast">Hızlı</string>
+    <string name="home_quality_balanced">Dengeli</string>
+    <string name="home_quality_crisp">Net</string>
+    <string name="home_quality_more">Ayrıntılı</string>
 </resources>
