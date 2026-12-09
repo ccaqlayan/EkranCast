@@ -33,6 +33,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+import org.json.JSONArray
 import org.json.JSONObject
 
 enum class CloudBridgeConnectionStatus {
@@ -142,6 +143,9 @@ class CloudBridgeClient(
   init {
     // Ensure the 64-char hex secret is created once on first launch
     getOrCreateGizli()
+    ForgetQueue.load(appContext)
+    BoardDirectory.load(appContext)
+    ForgetQueue.onChanged = { flushForgetRequests() }
     startLifecycleAndAnnouncementMonitor()
     startBridgeWebSocketMonitor()
   }
@@ -169,6 +173,35 @@ class CloudBridgeClient(
    * (caqlayan-web server/baglan/baglanManager.ts `turet`), tahta da yonlendirirken adrese `#a=` ile ekler.
    */
   fun lanAccessKey(): String = deriveLanAccessKey(getOrCreateGizli())
+
+  /** Sitenin ve kablosuz tahta programinin bu tableti tanidigi kimlik (site `turet` ile ayni). */
+  fun tabletKimlik(): String = deriveKimlik(getOrCreateGizli())
+
+  /**
+   * Tahtalardaki kayit silme isteklerini siteye gonderir (POST /api/baglan/unut). Istek, tahtanin listesinde kayit
+   * artik gorunmeyene kadar her duyuruda yeniden gider; site ayni istegi tekrar saymaz.
+   */
+  fun flushForgetRequests() {
+    scope.launch {
+      runCatching { sendForgetRequestsBlocking() }
+    }
+  }
+
+  private fun sendForgetRequestsBlocking() {
+    val pending = ForgetQueue.active()
+    if (pending.isEmpty()) return
+    val current = getOrCreateGizli()
+    for ((gizli, group) in pending.groupBy { it.gizli ?: current }) {
+      if (!isValidGizliHex(gizli)) continue
+      val istekler = JSONArray()
+      for ((board, items) in group.groupBy { it.boardId }.entries.take(20)) {
+        istekler.put(JSONObject().put("tahta", board).put("k", JSONArray(items.map { it.shortId }.distinct().take(20))))
+      }
+      val body = JSONObject().put("gizli", gizli).put("istekler", istekler).toString()
+      val outcome = postJson("unut", body)
+      AppLog.i("kopru", "tahta kayit silme istegi gonderildi (${group.size}) · HTTP ${outcome.statusCode}")
+    }
+  }
 
   private fun loadSavedTabletName(): String {
     val saved = prefs.getString(KEY_TABLET_NAME, null)?.trim().orEmpty()
@@ -218,6 +251,13 @@ class CloudBridgeClient(
     scope.launch {
       val oldSecret = getOrCreateGizli()
       runCatching { sendAyrilBlocking(oldSecret) }
+      // Tahtalardaki eski kayit, silme dugmesi olmadigi icin kendiliginden gitmez: eski gizliyle silme istegi birakilir.
+      val oldShort = deriveKimlik(oldSecret).take(12)
+      for (board in BoardDirectory.known.value.values) {
+        if (board.tablets.isEmpty() || board.tablets.any { it.shortId == oldShort }) {
+          ForgetQueue.add(board.id, oldShort, gizli = oldSecret)
+        }
+      }
       synchronized(secretLock) {
         val newSecret = generateGizliHex(secureRandom)
         prefs.edit().putString(KEY_GIZLI, newSecret).apply()
@@ -227,6 +267,7 @@ class CloudBridgeClient(
       hasDuyurFailed = false
       lastDuyurError = null
       disconnectBridgeWebSocket(code = 1000, reason = "Gizli sıfırlandı")
+      runCatching { sendForgetRequestsBlocking() }
       bridgeWakeChannel.trySend(Unit)
       wakeChannel.trySend(Unit)
       updateEffectiveConnectionStatus()
@@ -775,6 +816,7 @@ class CloudBridgeClient(
       val outcome = postJson("duyur", body)
       if (outcome.statusCode in 200..299 && outcome.body.optBoolean("tamam", false)) {
         noteBridgeRequest(outcome.body)
+        if (ForgetQueue.items.value.isNotEmpty()) runCatching { sendForgetRequestsBlocking() }
         isDuyurOk = true
         hasDuyurFailed = false
         lastDuyurError = null
@@ -910,6 +952,19 @@ class CloudBridgeClient(
     fun deriveLanAccessKey(gizli: String): String {
       val digest = java.security.MessageDigest.getInstance("SHA-256")
         .digest("ekrancast-anahtar:$gizli".toByteArray(Charsets.UTF_8))
+      val sb = StringBuilder(64)
+      for (b in digest) {
+        val v = b.toInt() and 0xFF
+        sb.append(HEX_CHARS[v ushr 4])
+        sb.append(HEX_CHARS[v and 0x0F])
+      }
+      return sb.substring(0, 32)
+    }
+
+    /** sha256("ekrancast-kimlik:" + gizli) onaltilik yazimin ilk 32 karakteri (sitedeki `turet` ile ayni). */
+    fun deriveKimlik(gizli: String): String {
+      val digest = java.security.MessageDigest.getInstance("SHA-256")
+        .digest("ekrancast-kimlik:${gizli.lowercase()}".toByteArray(Charsets.UTF_8))
       val sb = StringBuilder(64)
       for (b in digest) {
         val v = b.toInt() and 0xFF

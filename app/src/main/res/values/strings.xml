@@ -179,6 +179,14 @@
     <string name="boards_route_site">Site üzerinden</string>
     <string name="boards_connected_at">Bağlandı: %1$s</string>
     <string name="boards_last_seen">Son bağlantı: %1$s</string>
+    <string name="boards_tablets_title">Bu tahtada hatırlanan tabletler</string>
+    <string name="boards_tablets_this">bu tablet</string>
+    <string name="boards_tablets_delete">Sil</string>
+    <string name="boards_tablets_pending">Tahta bir sonraki açılışta silecek</string>
+    <string name="boards_tablets_confirm_title">%1$s silinsin mi?</string>
+    <string name="boards_tablets_confirm_body">Bu tablet o tahtada artık hatırlanmaz; bir dahaki sefere karekod ya da kodla bağlanmak gerekir. Silme, tahta bağlantı sayfasını bir sonraki açışında uygulanır.</string>
+    <string name="boards_tablets_confirm_yes">Sil</string>
+    <string name="boards_tablets_confirm_no">Vazgeç</string>
     <string name="boards_hint">Verdiğiniz ad tahtanın tarayıcısına da gizlice kaydedilir; tahta her bağlandığında bu adla görünür.</string>
     <string name="viewer_approval_allow">İzin ver</string>
     <string name="viewer_approval_deny">Reddet</string>

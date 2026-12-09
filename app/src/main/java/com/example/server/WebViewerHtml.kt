@@ -2659,6 +2659,7 @@ object WebViewerHtml {
           }
           case 'broadcast_status': {
             if (!diagReady) diagOnRegistered();
+            sendBoardTablets();
             applyBroadcastStatusUi(msg.status || 'READY');
             break;
           }
@@ -2871,13 +2872,63 @@ object WebViewerHtml {
         } catch (_) {}
       }
 
-      // Adres cubugu temizlenmeden once okunur (#t=).
+      // Tahtanin hatirladigi tabletler (#h= ya da window.EKRANCAST_TAHTA.h): base64url(JSON [{k, a}]).
+      // Tablete bildirilir; tablet "Bu tahtada hatirlanan tabletler" listesini gosterir, silme oradan yapilir.
+      const BOARD_TABLETS_KEY = 'ekrancast_tahta_h';
+      let boardTabletsRaw = null;
+      let boardTabletsSent = false;
+
+      function decodeBoardTablets(raw) {
+        if (typeof raw !== 'string' || !raw || raw.length > 6000 || /[^A-Za-z0-9_-]/.test(raw)) return null;
+        try {
+          let b64 = raw.replace(/-/g, '+').replace(/_/g, '/');
+          while (b64.length % 4) b64 += '=';
+          const bin = atob(b64);
+          const text = decodeURIComponent(escape(bin));
+          const arr = JSON.parse(text);
+          if (!Array.isArray(arr)) return null;
+          const out = [];
+          for (let i = 0; i < arr.length && out.length < 20; i++) {
+            const o = arr[i];
+            if (!o || typeof o.k !== 'string' || !/^[0-9a-f]{12}/.test(o.k) || o.k.length !== 12) continue;
+            out.push({ k: o.k, a: typeof o.a === 'string' ? o.a.slice(0, 40) : '' });
+          }
+          return out;
+        } catch (_) {
+          return null;
+        }
+      }
+
+      function readBoardTablets() {
+        const m = /(?:^#|&)h=([A-Za-z0-9_-]+)/.exec(location.hash || '');
+        const injected = window.EKRANCAST_TAHTA && typeof window.EKRANCAST_TAHTA.h === 'string' ? window.EKRANCAST_TAHTA.h : null;
+        let raw = m ? m[1] : injected;
+        if (raw && decodeBoardTablets(raw)) {
+          try { sessionStorage.setItem(BOARD_TABLETS_KEY, raw); } catch (_) {}
+        } else {
+          raw = null;
+          try { raw = sessionStorage.getItem(BOARD_TABLETS_KEY); } catch (_) {}
+          if (raw && !decodeBoardTablets(raw)) raw = null;
+        }
+        boardTabletsRaw = raw;
+      }
+
+      function sendBoardTablets() {
+        if (boardTabletsSent || !boardTabletsRaw) return;
+        const liste = decodeBoardTablets(boardTabletsRaw);
+        if (!liste) return;
+        boardTabletsSent = true;
+        try { wsSendText(JSON.stringify({ type: 'tahta_tabletler', liste: liste })); } catch (_) {}
+      }
+
+      // Adres cubugu temizlenmeden once okunur (#t=, #h=).
       boardId();
+      readBoardTablets();
 
       // Tahta kimligi baska adrese (USB <-> Wi-Fi) gecerken de tasinir: ayni tahta iki kez sayilmaz.
       function boardIdPart() {
         const id = boardId();
-        return id ? '&t=' + id : '';
+        return (id ? '&t=' + id : '') + (boardTabletsRaw ? '&h=' + boardTabletsRaw : '');
       }
 
       let hasDisconnectedOnce = false;

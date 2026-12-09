@@ -855,6 +855,17 @@ class LanSignalingServer(
       return
     }
 
+    // Tahtanin hatirladigi tabletlerin listesi (caqlayan.com.tr/baglan ya da kablosuz tahta programindan, #h=).
+    if (raw.length < 8000 && raw.contains("\"tahta_tabletler\"")) {
+      runCatching {
+        val json = JSONObject(raw)
+        if (json.optString("type") == "tahta_tabletler") {
+          com.example.data.BoardDirectory.setBoardTablets(clientId, json.optJSONArray("liste"))
+        }
+      }
+      return
+    }
+
     runCatching {
       val json = JSONObject(raw)
       if (json.optString("type") == "ping" && json.has("rtt") && !json.isNull("rtt")) {

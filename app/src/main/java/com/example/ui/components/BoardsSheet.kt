@@ -27,6 +27,7 @@ import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.TabletAndroid
 import androidx.compose.material.icons.outlined.Usb
 import androidx.compose.material.icons.outlined.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -60,6 +61,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.BoardDirectory
 import com.example.data.BoardRoute
+import com.example.data.BoardTablet
+import com.example.data.BroadcastSessionHub
+import com.example.data.ForgetQueue
 import com.example.data.ConnectedBoard
 import com.example.data.KnownBoard
 import java.text.SimpleDateFormat
@@ -239,6 +243,7 @@ private fun ConnectedBoardRow(board: ConnectedBoard, known: Map<String, KnownBoa
       val boardId = board.boardId
       if (boardId != null) {
         BoardNameEditor(boardId = boardId, currentName = name.orEmpty(), tagSuffix = "connected_$index")
+        known[boardId]?.let { BoardTabletsSection(it) }
       } else {
         Text(
           text = stringResource(R.string.boards_no_id_hint),
@@ -291,6 +296,100 @@ private fun KnownBoardRow(record: KnownBoard) {
         onSaved = { editing = false },
       )
     }
+    BoardTabletsSection(record)
+  }
+}
+
+/**
+ * Tahtanin hatirladigi tabletler (tahtanin son bildirdigi liste). Silme yalnizca buradan yapilir: tahtadaki
+ * sayfada silme dugmesi yoktur (ogrenciler kurcalamasin).
+ */
+@Composable
+private fun BoardTabletsSection(record: KnownBoard) {
+  if (record.tablets.isEmpty()) return
+  val pending by ForgetQueue.items.collectAsState()
+  val myShort = remember { BroadcastSessionHub.getCloudBridgeClient()?.tabletKimlik()?.take(12) }
+  var confirm by remember(record.id) { mutableStateOf<BoardTablet?>(null) }
+
+  Column(
+    verticalArrangement = Arrangement.spacedBy(6.dp),
+    modifier = Modifier
+      .fillMaxWidth()
+      .testTag("board_tablets_" + record.id.take(6)),
+  ) {
+    Text(
+      text = stringResource(R.string.boards_tablets_title),
+      fontSize = 13.sp,
+      fontWeight = FontWeight.SemiBold,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    record.tablets.forEach { tablet ->
+      val isPending = pending.any { it.boardId == record.id && it.shortId == tablet.shortId }
+      val isMe = tablet.shortId == myShort
+      Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+          .fillMaxWidth()
+          .heightIn(min = 40.dp)
+          .padding(start = 8.dp),
+      ) {
+        Icon(
+          Icons.Outlined.TabletAndroid,
+          contentDescription = null,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+          Text(
+            text = tablet.name + if (isMe) " (" + stringResource(R.string.boards_tablets_this) + ")" else "",
+            fontSize = 14.sp,
+            fontWeight = if (isMe) FontWeight.SemiBold else FontWeight.Normal,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+          )
+          if (isPending) {
+            Text(
+              text = stringResource(R.string.boards_tablets_pending),
+              fontSize = 12.sp,
+              color = MaterialTheme.colorScheme.secondary,
+            )
+          }
+        }
+        if (!isPending) {
+          TextButton(
+            onClick = { confirm = tablet },
+            modifier = Modifier.testTag("board_tablet_delete_" + tablet.shortId),
+          ) {
+            Text(stringResource(R.string.boards_tablets_delete), color = MaterialTheme.colorScheme.error)
+          }
+        }
+      }
+    }
+  }
+
+  val target = confirm
+  if (target != null) {
+    AlertDialog(
+      onDismissRequest = { confirm = null },
+      title = { Text(stringResource(R.string.boards_tablets_confirm_title, target.name)) },
+      text = { Text(stringResource(R.string.boards_tablets_confirm_body)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            ForgetQueue.add(record.id, target.shortId)
+            confirm = null
+          },
+          modifier = Modifier.testTag("board_tablet_delete_confirm"),
+        ) {
+          Text(stringResource(R.string.boards_tablets_confirm_yes), color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirm = null }) { Text(stringResource(R.string.boards_tablets_confirm_no)) }
+      },
+    )
   }
 }
 

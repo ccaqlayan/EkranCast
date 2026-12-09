@@ -316,6 +316,60 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun boardTablets_listForgetQueueAndKimlik() {
+    // Site ile ayni kimlik turetimi (baglan.test.ts test vektoru)
+    val zero = "00".repeat(32)
+    assertEquals("72f5f1616572461b06ed97184b8db5c4", com.example.data.CloudBridgeClient.deriveKimlik(zero))
+    assertEquals("17c2ddae9a40a0367de545e359313861", com.example.data.CloudBridgeClient.deriveLanAccessKey(zero))
+
+    val dir = com.example.data.BoardDirectory
+    val q = com.example.data.ForgetQueue
+    dir.resetForTest()
+    q.resetForTest()
+    val id = "00112233445566778899aabbccddeeff"
+    dir.noteClient("s1", id, "12E", com.example.data.BoardRoute.SITE, null, null)
+    dir.onRegistered("s1")
+    dir.rename(id, "12E")
+
+    val liste = org.json.JSONArray()
+      .put(org.json.JSONObject().put("k", "aaaaaaaaaaaa").put("a", "Öğretmen Tableti"))
+      .put(org.json.JSONObject().put("k", "bbbbbbbbbbbb").put("a", "Öğrenci"))
+      .put(org.json.JSONObject().put("k", "NOT-HEX").put("a", "x"))
+      .put(org.json.JSONObject().put("k", "aaaaaaaaaaaa").put("a", "kopya"))
+    dir.setBoardTablets("s1", liste)
+    val rec = dir.known.value[id]!!
+    assertEquals(listOf("aaaaaaaaaaaa", "bbbbbbbbbbbb"), rec.tablets.map { it.shortId })
+    assertEquals("12E", rec.name)
+    // Ad degisince liste kaybolmaz
+    dir.rename(id, "12F")
+    assertEquals(2, dir.known.value[id]!!.tablets.size)
+
+    // Kayit bicimi listeyi de tasir
+    val parsed = dir.parseRecords(dir.encodeRecords(dir.known.value.values))
+    assertEquals("Öğrenci", parsed[id]!!.tablets[1].name)
+
+    // Silme istegi: tahta listesinde kayit oldukca bekler, liste dogrulayinca kalkar
+    assertTrue(q.add(id, "bbbbbbbbbbbb"))
+    assertTrue(q.add(id, "bbbbbbbbbbbb")) // ayni istek tekrar eklenmez
+    assertEquals(1, q.items.value.size)
+    assertEquals(false, q.add("kotu", "bbbbbbbbbbbb"))
+    dir.setBoardTablets("s1", liste)
+    assertTrue(q.isPending(id, "bbbbbbbbbbbb"))
+    dir.setBoardTablets("s1", org.json.JSONArray().put(org.json.JSONObject().put("k", "aaaaaaaaaaaa").put("a", "Öğretmen Tableti")))
+    assertEquals(false, q.isPending(id, "bbbbbbbbbbbb"))
+    assertEquals(1, dir.known.value[id]!!.tablets.size)
+
+    // Suresi gecen istek atilir; kayit bicimi geri okunur
+    q.add(id, "cccccccccccc", gizli = zero, nowMs = 1_000L)
+    assertEquals(zero, q.parse(q.encode(q.items.value)).single().gizli)
+    assertTrue(q.active(nowMs = 1_000L + q.MAX_AGE_MS + 1).isEmpty())
+
+    dir.onUnregistered("s1")
+    dir.resetForTest()
+    q.resetForTest()
+  }
+
+  @Test
   fun boardsChip_showsClassNamesAndOpensSheet() {
     val dir = com.example.data.BoardDirectory
     dir.resetForTest()

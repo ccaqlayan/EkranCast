@@ -12,13 +12,21 @@ import org.json.JSONObject
 /** Tahtanin tablete hangi yoldan bagli oldugu. */
 enum class BoardRoute { WIFI, USB, SITE }
 
-/** Daha once baglanmis (ya da adi verilmis) bir tahta. [name] bos ise adsizdir. */
+/** Bir tahtanin hatirladigi tablet (tahtanin bildirdigi ozet): kimligin ilk 12 hanesi ve adi. */
+data class BoardTablet(val shortId: String, val name: String)
+
+/**
+ * Daha once baglanmis (ya da adi verilmis) bir tahta. [name] bos ise adsizdir.
+ * [tablets]: tahtanin (caqlayan.com.tr/baglan ya da kablosuz tahta programi) hatirladigi tabletler.
+ */
 data class KnownBoard(
   val id: String,
   val name: String,
   val firstSeenMs: Long,
   val lastSeenMs: Long,
   val lastRoute: BoardRoute,
+  val tablets: List<BoardTablet> = emptyList(),
+  val tabletsUpdatedMs: Long = 0L,
 )
 
 /** Su an bagli bir izleyici baglantisi. [boardId] eski sayfalarda / site koprusunde (site guncellenmeden) yoktur. */
@@ -47,6 +55,7 @@ object BoardDirectory {
   private const val KEY_LIST = "liste"
 
   private val ID_PATTERN = Regex("^[0-9a-f]{32}$")
+  private val SHORT_PATTERN = Regex("^[0-9a-f]{12}$")
   private val SPACES = Regex("\\s+")
 
   private val _known = MutableStateFlow<Map<String, KnownBoard>>(emptyMap())
@@ -163,7 +172,7 @@ object BoardDirectory {
     _known.update { map ->
       val old = map[boardId]
       val route = old?.lastRoute ?: _connected.value.firstOrNull { it.boardId == boardId }?.route ?: BoardRoute.WIFI
-      map + (boardId to KnownBoard(boardId, name, old?.firstSeenMs ?: nowMs, old?.lastSeenMs ?: nowMs, route))
+      map + (boardId to (old ?: KnownBoard(boardId, "", nowMs, nowMs, route)).copy(name = name))
     }
     persist()
     AppLog.i("tahta", "tahta ${boardId.take(6)} adi " + if (name.isEmpty()) "silindi" else "verildi")
@@ -171,6 +180,29 @@ object BoardDirectory {
       if (b.boardId == boardId) BroadcastSessionHub.lanServer.sendRawTo(b.clientId, nameMessage(name))
     }
     return name.ifEmpty { null }
+  }
+
+  /**
+   * Tahta hatirladigi tabletlerin listesini bildirdi (izleme sayfasi `tahta_tabletler`). Kayda yazilir; listede
+   * artik olmayan kayitlarin silme istekleri tamamlanmis sayilir.
+   */
+  fun setBoardTablets(clientId: String, raw: org.json.JSONArray?, nowMs: Long = System.currentTimeMillis()) {
+    val boardId = _connected.value.firstOrNull { it.clientId == clientId }?.boardId ?: return
+    if (raw == null) return
+    val list = ArrayList<BoardTablet>()
+    for (i in 0 until minOf(raw.length(), 20)) {
+      val o = raw.optJSONObject(i) ?: continue
+      val k = o.optString("k")
+      if (!SHORT_PATTERN.matches(k) || list.any { it.shortId == k }) continue
+      val name = o.optString("a").filter { !it.isISOControl() }.replace(SPACES, " ").trim().take(40)
+      list += BoardTablet(k, name.ifEmpty { "EkranCast Tableti" })
+    }
+    _known.update { map ->
+      val old = map[boardId] ?: KnownBoard(boardId, "", nowMs, nowMs, BoardRoute.WIFI)
+      map + (boardId to old.copy(tablets = list, tabletsUpdatedMs = nowMs))
+    }
+    persist()
+    ForgetQueue.confirm(boardId, list.map { it.shortId }.toSet())
   }
 
   /** Hatirlanan tahtayi unutur (adi ve kaydi silinir). Bagliysa baglantisi surer, adsiz gorunur. */
@@ -224,7 +256,7 @@ object BoardDirectory {
       val old = map[id]
       // Tablette ad yoksa tahtanin bildirdigi ad alinir.
       val name = old?.name?.ifEmpty { null } ?: entry.reportedName.orEmpty()
-      map + (id to KnownBoard(id, name, old?.firstSeenMs ?: nowMs, nowMs, entry.route))
+      map + (id to (old ?: KnownBoard(id, "", nowMs, nowMs, entry.route)).copy(name = name, lastSeenMs = nowMs, lastRoute = entry.route))
     }
     pruneIfNeeded()
     persist()
@@ -265,6 +297,8 @@ object BoardDirectory {
           .put("ilk", r.firstSeenMs)
           .put("son", r.lastSeenMs)
           .put("yol", r.lastRoute.name)
+          .put("tb", JSONArray().apply { r.tablets.forEach { put(JSONObject().put("k", it.shortId).put("a", it.name)) } })
+          .put("tbms", r.tabletsUpdatedMs)
       )
     }
     return arr.toString()
@@ -279,12 +313,23 @@ object BoardDirectory {
       val id = o.optString("t")
       if (!isValidId(id)) continue
       val route = runCatching { BoardRoute.valueOf(o.optString("yol")) }.getOrDefault(BoardRoute.WIFI)
+      val tablets = ArrayList<BoardTablet>()
+      val tb = o.optJSONArray("tb")
+      if (tb != null) {
+        for (j in 0 until minOf(tb.length(), 20)) {
+          val t = tb.optJSONObject(j) ?: continue
+          val k = t.optString("k")
+          if (SHORT_PATTERN.matches(k)) tablets += BoardTablet(k, t.optString("a").take(40))
+        }
+      }
       out[id] = KnownBoard(
         id = id,
         name = sanitizeName(o.optString("ad")).orEmpty(),
         firstSeenMs = o.optLong("ilk"),
         lastSeenMs = o.optLong("son"),
         lastRoute = route,
+        tablets = tablets,
+        tabletsUpdatedMs = o.optLong("tbms"),
       )
     }
     return out
