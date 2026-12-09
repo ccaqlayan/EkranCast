@@ -217,6 +217,20 @@ class ExampleUnitTest {
   }
 
   @Test
+  fun `performance panel has jank diagnostics and board reports pen lift quickly`() {
+    val html = com.example.server.WebViewerHtml.buildHtml()
+    assertTrue(html.contains("long-animation-frame"))
+    assertTrue(html.contains("requestVideoFrameCallback"))
+    assertTrue(html.contains("new MessageChannel()"))
+    assertTrue(html.contains("perfStartBusyProbe(run)"))
+    assertTrue(html.contains("perfTeardown(run)"))
+    assertTrue(html.contains("Olası kaynak"))
+    assertTrue(html.contains("kalem değerken"))
+    // Dusuk kare hizinda kalma suresini tablet sayar; tahta kalem kalkinca kisa bekleyip bildirir.
+    assertTrue(html.contains("var INK_BUSY_RELEASE_MS = 150;"))
+  }
+
+  @Test
   fun `stage 2 bridge builds valid merhaba and ileti payloads and web viewer supports EKRANCAST_WS_URL`() {
     val gizli = com.example.data.CloudBridgeClient.generateGizliHex()
     val html = com.example.server.WebViewerHtml.buildHtml()

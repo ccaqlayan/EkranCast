@@ -251,7 +251,7 @@ class LanSignalingServer(
   fun unregisterViewer(clientId: String) {
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
-    BroadcastSessionHub.setBoardInking(clientId, false)
+    BroadcastSessionHub.clearBoardInking(clientId)
     if (removed != null) {
       removed.shutdown()
       BroadcastSessionHub.updateConnectedViewers(sessions.size)

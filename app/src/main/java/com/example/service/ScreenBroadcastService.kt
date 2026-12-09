@@ -133,7 +133,7 @@ class ScreenBroadcastService : Service() {
     super.onCreate()
     activeInstance = this
     BroadcastSessionHub.initCloudBridge(applicationContext)
-    BroadcastSessionHub.loadFloatingPenPreference(applicationContext)
+    BroadcastSessionHub.loadStudioPreferences(applicationContext)
     BroadcastSessionHub.setHasAudioRecordPermission(
       ContextCompat.checkSelfPermission(
         applicationContext,

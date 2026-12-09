@@ -210,6 +210,7 @@ fun BroadcastStudioRoute(
   val isAccessibilityEnabled by viewModel.isAccessibilityEnabled.collectAsStateWithLifecycle()
   val isIgnoringBatteryOptimizations by viewModel.isIgnoringBatteryOptimizations.collectAsStateWithLifecycle()
   val isFloatingButtonHidden by viewModel.isFloatingButtonHidden.collectAsStateWithLifecycle()
+  val inkingHoldMs by viewModel.inkingHoldMs.collectAsStateWithLifecycle()
   val cloudBridgeState by viewModel.cloudBridgeState.collectAsStateWithLifecycle()
   val connectBoardModalState by viewModel.connectBoardModalState.collectAsStateWithLifecycle()
   val diagnosticsState by viewModel.diagnosticsState.collectAsStateWithLifecycle()
@@ -556,6 +557,8 @@ fun BroadcastStudioRoute(
             onToggleAudioStream = handleToggleAudioStream,
             isFloatingButtonHidden = isFloatingButtonHidden,
             onFloatingButtonHiddenChange = viewModel::setFloatingButtonHidden,
+            inkingHoldMs = inkingHoldMs,
+            onInkingHoldChange = viewModel::setInkingHoldMs,
             onImportImage = {
               photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -631,6 +634,8 @@ fun BroadcastStudioRoute(
             onToggleAudioStream = handleToggleAudioStream,
             isFloatingButtonHidden = isFloatingButtonHidden,
             onFloatingButtonHiddenChange = viewModel::setFloatingButtonHidden,
+            inkingHoldMs = inkingHoldMs,
+            onInkingHoldChange = viewModel::setInkingHoldMs,
             onImportImage = {
               photoPickerLauncher.launch(
                 PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)

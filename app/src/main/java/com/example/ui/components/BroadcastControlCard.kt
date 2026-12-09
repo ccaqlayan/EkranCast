@@ -142,6 +142,8 @@ fun BroadcastControlOverlay(
   onToggleAudioStream: () -> Unit = {},
   isFloatingButtonHidden: Boolean = false,
   onFloatingButtonHiddenChange: (Boolean) -> Unit = {},
+  inkingHoldMs: Long = com.example.data.BroadcastSessionHub.DEFAULT_INKING_HOLD_MS,
+  onInkingHoldChange: (Long) -> Unit = {},
   onImportImage: () -> Unit,
   onClearImage: () -> Unit,
   onCycleBackdrop: () -> Unit,
@@ -249,6 +251,8 @@ fun BroadcastControlOverlay(
         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
         isFloatingButtonHidden = isFloatingButtonHidden,
         onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
+        inkingHoldMs = inkingHoldMs,
+        onInkingHoldChange = onInkingHoldChange,
         onDismiss = { showSettingsPanel = false },
         onTabletNameChange = onTabletNameChange,
         onRememberBoardsChange = onRememberBoardsChange,
@@ -1385,6 +1389,8 @@ private fun SettingsSheetOrSidePanel(
   isIgnoringBatteryOptimizations: Boolean,
   isFloatingButtonHidden: Boolean,
   onFloatingButtonHiddenChange: (Boolean) -> Unit,
+  inkingHoldMs: Long,
+  onInkingHoldChange: (Long) -> Unit,
   onDismiss: () -> Unit,
   onTabletNameChange: (String) -> Unit,
   onRememberBoardsChange: (Boolean) -> Unit,
@@ -1432,6 +1438,8 @@ private fun SettingsSheetOrSidePanel(
             isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
             isFloatingButtonHidden = isFloatingButtonHidden,
             onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
+            inkingHoldMs = inkingHoldMs,
+            onInkingHoldChange = onInkingHoldChange,
             onDismiss = onDismiss,
             onTabletNameChange = onTabletNameChange,
             onRememberBoardsChange = onRememberBoardsChange,
@@ -1465,6 +1473,8 @@ private fun SettingsSheetOrSidePanel(
         isIgnoringBatteryOptimizations = isIgnoringBatteryOptimizations,
         isFloatingButtonHidden = isFloatingButtonHidden,
         onFloatingButtonHiddenChange = onFloatingButtonHiddenChange,
+        inkingHoldMs = inkingHoldMs,
+        onInkingHoldChange = onInkingHoldChange,
         onDismiss = onDismiss,
         onTabletNameChange = onTabletNameChange,
         onRememberBoardsChange = onRememberBoardsChange,
@@ -1492,6 +1502,8 @@ private fun SettingsPanelContent(
   isIgnoringBatteryOptimizations: Boolean,
   isFloatingButtonHidden: Boolean,
   onFloatingButtonHiddenChange: (Boolean) -> Unit,
+  inkingHoldMs: Long,
+  onInkingHoldChange: (Long) -> Unit,
   onDismiss: () -> Unit,
   onTabletNameChange: (String) -> Unit,
   onRememberBoardsChange: (Boolean) -> Unit,
@@ -1638,6 +1650,47 @@ private fun SettingsPanelContent(
           onCheckedChange = { enabled -> onFloatingButtonHiddenChange(!enabled) },
           modifier = Modifier.testTag("floating_pen_button_switch"),
         )
+      }
+
+      // "Yazarken düşük kare hızı süresi": kalem kalktıktan sonra görüntü bu kadar daha düşük kare hızında kalır.
+      Column(
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.fillMaxWidth(),
+      ) {
+        Text(
+          text = stringResource(R.string.label_inking_hold),
+          fontSize = 15.sp,
+          fontWeight = FontWeight.Medium,
+          color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+          text = stringResource(R.string.subtitle_inking_hold, com.example.data.BroadcastSessionHub.BOARD_INKING_FPS),
+          fontSize = 13.sp,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+          horizontalArrangement = Arrangement.spacedBy(6.dp),
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          com.example.data.BroadcastSessionHub.INKING_HOLD_CHOICES_MS.forEach { ms ->
+            val label = if (ms % 1000L == 0L) "${ms / 1000L} sn" else "${ms / 1000L},${(ms % 1000L) / 100L} sn"
+            FilterChip(
+              selected = inkingHoldMs == ms,
+              onClick = { onInkingHoldChange(ms) },
+              label = {
+                Text(
+                  text = label,
+                  fontSize = 12.sp,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              },
+              modifier = Modifier
+                .weight(1f)
+                .testTag("inking_hold_chip_$ms"),
+            )
+          }
+        }
       }
     }
 

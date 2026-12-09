@@ -56,16 +56,58 @@ object BroadcastSessionHub {
 
   private fun nowMs(): Long = System.nanoTime() / 1_000_000L
 
+  /** Kalem kalktiktan sonra goruntunun dusuk kare hizinda kalma suresi (ms); varsayilan ve Ayarlar'daki secenekler. */
+  const val DEFAULT_INKING_HOLD_MS = 2_000L
+  val INKING_HOLD_CHOICES_MS = listOf(500L, 1_000L, 2_000L, 3_000L, 5_000L)
+  const val KEY_INKING_HOLD_MS = "inking_hold_ms"
+
+  private val _inkingHoldMs = MutableStateFlow(DEFAULT_INKING_HOLD_MS)
+
+  /** Ayarlar > Yazarken dusuk kare hizi suresi. */
+  val inkingHoldMs: StateFlow<Long> = _inkingHoldMs.asStateFlow()
+
+  fun setInkingHoldMs(ms: Long) {
+    _inkingHoldMs.value = ms.coerceIn(0L, 10_000L)
+  }
+
+  /**
+   * Tahta "yaziyorum" (on) / "kalem kalkti" (off) bildirir. Kalem kalkinca goruntu hemen eski hizina donmez;
+   * [inkingHoldMs] kadar daha dusuk kalir. Boylece kelime aralarinda kare hizi surekli degismez.
+   */
   fun setBoardInking(clientId: String, on: Boolean) {
-    if (on) inkingClients[clientId] = nowMs() + BOARD_INKING_TIMEOUT_MS else inkingClients.remove(clientId)
-    _isBoardInking.value = inkingClients.isNotEmpty()
+    var hold = 0L
+    synchronized(inkingClients) {
+      if (on) {
+        inkingClients[clientId] = nowMs() + BOARD_INKING_TIMEOUT_MS
+      } else if (inkingClients.containsKey(clientId)) {
+        hold = _inkingHoldMs.value
+        if (hold > 0) inkingClients[clientId] = nowMs() + hold else inkingClients.remove(clientId)
+      }
+      _isBoardInking.value = inkingClients.isNotEmpty()
+    }
+    if (hold > 0) {
+      hubScope.launch {
+        delay(hold + 20L)
+        pruneExpiredInking()
+      }
+    }
+  }
+
+  /** Kopan tahta: yazma durumu beklemeden silinir. */
+  fun clearBoardInking(clientId: String) {
+    synchronized(inkingClients) {
+      inkingClients.remove(clientId)
+      _isBoardInking.value = inkingClients.isNotEmpty()
+    }
   }
 
   private fun pruneExpiredInking() {
-    if (inkingClients.isEmpty()) return
-    val now = nowMs()
-    inkingClients.entries.removeIf { it.value < now }
-    _isBoardInking.value = inkingClients.isNotEmpty()
+    synchronized(inkingClients) {
+      if (inkingClients.isEmpty()) return
+      val now = nowMs()
+      inkingClients.entries.removeIf { it.value <= now }
+      _isBoardInking.value = inkingClients.isNotEmpty()
+    }
   }
 
   /**
@@ -210,11 +252,15 @@ object BroadcastSessionHub {
     floatingPenPreferredHidden = hidden
   }
 
-  /** Kayitli ayari okur (BroadcastStudioViewModel ile ayni kayit). Servis uygulama ekranindan once baslasa da dogru olsun. */
-  fun loadFloatingPenPreference(context: Context) {
+  /**
+   * Kayitli ayarlari okur (BroadcastStudioViewModel ile ayni kayit): yuzen kalem dugmesi ve yazarken dusuk kare
+   * hizi suresi. Servis uygulama ekranindan once baslasa da dogru olsun.
+   */
+  fun loadStudioPreferences(context: Context) {
     runCatching {
       val prefs = context.getSharedPreferences(STUDIO_PREFS_NAME, Context.MODE_PRIVATE)
       floatingPenPreferredHidden = prefs.getBoolean(KEY_FLOATING_PEN_HIDDEN, true)
+      setInkingHoldMs(prefs.getLong(KEY_INKING_HOLD_MS, DEFAULT_INKING_HOLD_MS))
     }
   }
 

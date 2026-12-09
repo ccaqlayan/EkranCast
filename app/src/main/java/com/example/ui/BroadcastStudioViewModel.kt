@@ -59,6 +59,7 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
   val isAccessibilityEnabled: StateFlow<Boolean> = BroadcastSessionHub.isAccessibilityEnabled
   val isIgnoringBatteryOptimizations: StateFlow<Boolean> = BroadcastSessionHub.isIgnoringBatteryOptimizations
   val isFloatingButtonHidden: StateFlow<Boolean> = BroadcastSessionHub.isFloatingButtonHidden
+  val inkingHoldMs: StateFlow<Long> = BroadcastSessionHub.inkingHoldMs
   val cloudBridgeState: StateFlow<CloudBridgeUiState> = BroadcastSessionHub.cloudBridgeState
 
   private val prefs = application.getSharedPreferences(PREFS_NAME, android.content.Context.MODE_PRIVATE)
@@ -89,6 +90,9 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     if (BroadcastSessionHub.broadcastState.value.status != com.example.model.BroadcastStatus.LIVE) {
       BroadcastSessionHub.setFloatingButtonHidden(penHidden)
     }
+    BroadcastSessionHub.setInkingHoldMs(
+      prefs.getLong(BroadcastSessionHub.KEY_INKING_HOLD_MS, BroadcastSessionHub.DEFAULT_INKING_HOLD_MS)
+    )
     refreshOverlayPermission()
     BroadcastSessionHub.ensureLanServerStartedAsync()
     runCatching {
@@ -150,6 +154,12 @@ class BroadcastStudioViewModel(application: Application) : AndroidViewModel(appl
     prefs.edit().putBoolean(KEY_FLOATING_PEN_HIDDEN, hidden).apply()
     BroadcastSessionHub.setFloatingPenPreference(hidden)
     BroadcastSessionHub.setFloatingButtonHidden(hidden)
+  }
+
+  /** Ayarlar > Yazarken dusuk kare hizi suresi: kalem kalktiktan sonra goruntu bu kadar daha 12 karede kalir. */
+  fun setInkingHoldMs(ms: Long) {
+    prefs.edit().putLong(BroadcastSessionHub.KEY_INKING_HOLD_MS, ms).apply()
+    BroadcastSessionHub.setInkingHoldMs(ms)
   }
 
   fun refreshNetworkIp() {

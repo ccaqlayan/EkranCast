@@ -614,12 +614,43 @@ class ExampleRobolectricTest {
     // Kullanici zaten dusuk secmisse yukseltilmez.
     assertEquals(10, BroadcastSessionHub.effectiveStreamQuality(cfg.copy(fps = 10), inking = true).fps)
 
-    // Iki tahta: biri birakinca digeri yazdigi surece dusuk kalir; kopan tahta durumu temizler.
-    BroadcastSessionHub.setBoardInking("t1", true)
-    BroadcastSessionHub.setBoardInking("t2", true)
-    BroadcastSessionHub.setBoardInking("t1", false)
-    assertTrue(BroadcastSessionHub.isBoardInking.value)
-    BroadcastSessionHub.lanServer.unregisterViewer("t2")
-    assertFalse(BroadcastSessionHub.isBoardInking.value)
+    try {
+      // Bekleme kapaliyken (eski davranis): iki tahta, biri birakinca digeri yazdigi surece dusuk kalir;
+      // kopan tahta durumu temizler.
+      BroadcastSessionHub.setInkingHoldMs(0)
+      BroadcastSessionHub.setBoardInking("t1", true)
+      BroadcastSessionHub.setBoardInking("t2", true)
+      BroadcastSessionHub.setBoardInking("t1", false)
+      assertTrue(BroadcastSessionHub.isBoardInking.value)
+      BroadcastSessionHub.lanServer.unregisterViewer("t2")
+      assertFalse(BroadcastSessionHub.isBoardInking.value)
+
+      // Varsayilan 2 sn: kalem kalkinca goruntu bir sure daha dusuk kare hizinda kalir.
+      assertEquals(2_000L, BroadcastSessionHub.DEFAULT_INKING_HOLD_MS)
+      BroadcastSessionHub.setInkingHoldMs(BroadcastSessionHub.DEFAULT_INKING_HOLD_MS)
+      BroadcastSessionHub.setBoardInking("t3", true)
+      BroadcastSessionHub.setBoardInking("t3", false)
+      assertTrue(BroadcastSessionHub.isBoardInking.value)
+      // Kopan tahta beklemeden temizlenir.
+      BroadcastSessionHub.lanServer.unregisterViewer("t3")
+      assertFalse(BroadcastSessionHub.isBoardInking.value)
+      // Sure dolunca kendiliginden biter.
+      BroadcastSessionHub.setInkingHoldMs(100L)
+      BroadcastSessionHub.setBoardInking("t5", true)
+      BroadcastSessionHub.setBoardInking("t5", false)
+      assertTrue(BroadcastSessionHub.isBoardInking.value)
+      Thread.sleep(450L)
+      assertFalse(BroadcastSessionHub.isBoardInking.value)
+      // Yazmayan tahtanin "kalktı" bildirimi bekleme baslatmaz.
+      BroadcastSessionHub.setBoardInking("t4", false)
+      assertFalse(BroadcastSessionHub.isBoardInking.value)
+      // Ayar sinirlanir.
+      BroadcastSessionHub.setInkingHoldMs(60_000L)
+      assertEquals(10_000L, BroadcastSessionHub.inkingHoldMs.value)
+    } finally {
+      BroadcastSessionHub.setInkingHoldMs(BroadcastSessionHub.DEFAULT_INKING_HOLD_MS)
+      BroadcastSessionHub.clearBoardInking("t1")
+      BroadcastSessionHub.clearBoardInking("t3")
+    }
   }
 }

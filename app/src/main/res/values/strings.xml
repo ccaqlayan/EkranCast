@@ -140,6 +140,8 @@
     <string name="notif_action_show_floating_button">Kalem düğmesini göster</string>
     <string name="label_floating_pen_button">Yüzen kalem düğmesi</string>
     <string name="subtitle_floating_pen_button">Başka bir uygulamadayken ekran kenarında çizim ve kontrol düğmesini göster.</string>
+    <string name="label_inking_hold">Yazarken düşük kare hızı süresi</string>
+    <string name="subtitle_inking_hold">Tahtada kalem kalktıktan sonra tablet görüntüsü bu süre boyunca saniyede %1$d karede kalır. Kelime aralarında görüntü hızı sürekli değişmez; eski tahtalarda yazı daha akıcı olur.</string>
     <string name="status_paused">DURAKLATILDI</string>
     <string name="action_resume_broadcast">Yayını Sürdür</string>
     <string name="notif_title_paused">EkranCast Yayın Duraklatıldı</string>

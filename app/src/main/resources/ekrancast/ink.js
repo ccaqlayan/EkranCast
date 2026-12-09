@@ -19,9 +19,12 @@
   var MAX_CANVAS_PIXELS = 2560 * 1440;
   var MAX_ACTIVE_POINTERS = 10;
   var MIN_POINT_DIST_PX = 1.2;
-  /** Yazarken tablete "tahta yaziyor" bildirimi: yenileme araligi ve kalem kalktiktan sonra bitis gecikmesi (ms). */
+  /**
+   * Yazarken tablete "tahta yaziyor" bildirimi: yenileme araligi ve kalem kalktiktan sonra bitis bildirimi (ms).
+   * Goruntunun dusuk kare hizinda kalma suresini (Ayarlar, varsayilan 2 sn) tablet sayar; burada yalnizca kisa bekleme.
+   */
   var INK_BUSY_KEEPALIVE_MS = 2000;
-  var INK_BUSY_RELEASE_MS = 700;
+  var INK_BUSY_RELEASE_MS = 150;
   var NET_FLUSH_MS = 40;
   var ERASE_FLUSH_MS = 120;
   var PALM_CONTACT_PX = 120;

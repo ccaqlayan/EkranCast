@@ -1530,27 +1530,130 @@ object WebViewerHtml {
       }
 
       function perfClose() {
-        if (perfRun) { perfRun.stopped = true; ink.perfStop(); perfRun = null; }
+        if (perfRun) { perfTeardown(perfRun); ink.perfStop(); perfRun = null; }
         perfPanel.className = '';
         perfPanel.innerHTML = '';
       }
 
+      /* Teshis araclari (yalnizca olcum suresince): uzun kare gozlemcisi, video kare geri cagrisi, sayfa isi olcer. */
+      function perfTeardown(run) {
+        run.stopped = true;
+        if (run.loafObs) { try { run.loafObs.disconnect(); } catch (_) {} run.loafObs = null; }
+        if (run.vfHandle != null && video.cancelVideoFrameCallback) {
+          try { video.cancelVideoFrameCallback(run.vfHandle); } catch (_) {}
+        }
+        run.vfHandle = null;
+        if (run.mc) { run.mc.port1.onmessage = null; try { run.mc.port1.close(); } catch (_) {} run.mc = null; }
+        if (run.probeT) { clearTimeout(run.probeT); run.probeT = 0; }
+      }
+
+      /* Ana is parcacigi mesguliyeti: 5 ms'lik zamanlayici gec kaldikca o aralik "mesgul" sayilir. */
+      function perfStartBusyProbe(run) {
+        run.blocks = [];
+        let expect = performance.now() + 5;
+        const probe = () => {
+          if (perfRun !== run || run.stopped) return;
+          const t = performance.now();
+          if (t - expect > 6) run.blocks.push([expect, t]);
+          expect = t + 5;
+          run.probeT = setTimeout(probe, 5);
+        };
+        run.probeT = setTimeout(probe, 5);
+      }
+
+      function perfBusyIn(run, a, b) {
+        let s = 0;
+        const bl = run.blocks || [];
+        for (let i = 0; i < bl.length; i++) {
+          const x = Math.max(a, bl[i][0]), y = Math.min(b, bl[i][1]);
+          if (y > x) s += y - x;
+        }
+        return s;
+      }
+
+      function perfLoafEntry(e) {
+        let script = 0, top = null;
+        (e.scripts || []).forEach((s) => {
+          script += s.duration || 0;
+          if (!top || s.duration > top.d) top = { d: s.duration || 0, name: s.invoker || s.sourceFunctionName || s.invokerType || '?' };
+        });
+        const render = e.renderStart ? Math.max(0, e.startTime + e.duration - e.renderStart) : 0;
+        return { d: e.duration, script: script, render: render, top: top };
+      }
+
+      function perfStartProbes(run) {
+        // Sayfa isi: kare basinda gonderilen ileti, o karenin cizim/boyama isi bitince islenir.
+        try {
+          run.mc = new MessageChannel();
+          run.mc.port1.onmessage = (ev) => {
+            if (perfRun !== run || run.stopped) return;
+            const f = run.frames[ev.data];
+            if (f && f.mainT0) f.main = performance.now() - f.mainT0;
+          };
+        } catch (_) { run.mc = null; }
+        // Uzun kareler (> 50 ms): Chrome 123+.
+        try {
+          const types = (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes) || [];
+          if (types.indexOf('long-animation-frame') >= 0) {
+            run.loaf = [];
+            run.loafObs = new PerformanceObserver((list) => {
+              if (perfRun !== run || run.stopped) return;
+              list.getEntries().forEach((e) => run.loaf.push(perfLoafEntry(e)));
+            });
+            run.loafObs.observe({ type: 'long-animation-frame' });
+          }
+        } catch (_) { run.loaf = null; run.loafObs = null; }
+        // Video karelerinin ekrana gelisi (WebRTC ve USB ayni video ogesine yazar).
+        if (video.requestVideoFrameCallback) {
+          run.vf = { n: 0, gaps: [], lat: [], lastPres: 0 };
+          const onVf = (now, md) => {
+            if (perfRun !== run || run.stopped) return;
+            const vf = run.vf;
+            vf.n++;
+            const pres = md.expectedDisplayTime || md.presentationTime || now;
+            if (vf.lastPres) vf.gaps.push(pres - vf.lastPres);
+            vf.lastPres = pres;
+            if (md.receiveTime > 0 && md.expectedDisplayTime > 0) {
+              const d = md.expectedDisplayTime - md.receiveTime;
+              if (d >= 0 && d < 5000) vf.lat.push(d);
+            }
+            run.vfHandle = video.requestVideoFrameCallback(onVf);
+          };
+          try { run.vfHandle = video.requestVideoFrameCallback(onVf); } catch (_) { run.vf = null; }
+        }
+      }
+
       async function perfBegin() {
+        if (perfRun) { perfTeardown(perfRun); ink.perfStop(); perfRun = null; }
         if (currentTool === 'TOUCH') selectToolMode('DRAW');
-        const run = { stopped: false, intervals: [], last: 0, gpu: perfGpuInfo() };
+        const run = { stopped: false, intervals: [], frames: [], last: 0, shownLeft: -1, gpu: perfGpuInfo() };
         perfRun = run;
         run.v0 = await perfVideoSnapshot();
+        if (perfRun !== run) return;
         ink.perfStart();
+        perfStartProbes(run);
+        perfStartBusyProbe(run);
         run.t0 = performance.now();
         perfPanel.className = 'open running';
         perfPanel.innerHTML = '<div class="pf-count" id="perfCount">Yazın… ' + PERF_SECONDS + '</div>';
         const tick = (now) => {
           if (run.stopped) return;
-          if (run.last) run.intervals.push(now - run.last);
+          const startedAt = performance.now();
+          if (run.last) {
+            const iv = now - run.last;
+            run.intervals.push(iv);
+            const f = { iv: iv, down: ink.isBusy(), main: null, mainT0: startedAt, t: now };
+            run.frames.push(f);
+            if (run.mc) run.mc.port2.postMessage(run.frames.length - 1);
+          }
           run.last = now;
-          const left = Math.ceil(PERF_SECONDS - (now - run.t0) / 1000);
-          const el = document.getElementById('perfCount');
-          if (el) el.textContent = 'Yazın… ' + Math.max(0, left);
+          const left = Math.max(0, Math.ceil(PERF_SECONDS - (now - run.t0) / 1000));
+          // Sayac yalnizca saniye degisince yazilir (her karede yazmak zayif tahtada olcumu bozar).
+          if (left !== run.shownLeft) {
+            run.shownLeft = left;
+            const el = document.getElementById('perfCount');
+            if (el) el.textContent = 'Yazın… ' + left;
+          }
           if (now - run.t0 >= PERF_SECONDS * 1000) { perfFinish(run); return; }
           requestAnimationFrame(tick);
         };
@@ -1558,7 +1661,15 @@ object WebViewerHtml {
       }
 
       async function perfFinish(run) {
+        // Son karenin sayfa isi iletisi ve bekleyen uzun kare kayitlari gelsin.
         run.stopped = true;
+        if (run.loafObs && run.loafObs.takeRecords) {
+          try {
+            const pending = run.loafObs.takeRecords();
+            if (run.loaf) pending.forEach((e) => run.loaf.push(perfLoafEntry(e)));
+          } catch (_) {}
+        }
+        perfTeardown(run);
         const ip = ink.perfStop();
         const v1 = await perfVideoSnapshot();
         if (perfRun !== run) return;
@@ -1574,12 +1685,56 @@ object WebViewerHtml {
           : perfTag(gpu.software, gpu.software ? 'YAZILIM (ekran kartı kullanılmıyor)' : 'Ekran kartı') + '<br>' + perfEsc(gpu.renderer));
 
         const iv = perfStats(run.intervals);
+        let diag = null;
         if (iv) {
           const hz = 1000 / iv.med;
-          const longN = run.intervals.filter(x => x > iv.med * 1.7).length;
+          const thr = iv.med * 1.7;
+          const longN = run.intervals.filter(x => x > thr).length;
           const pct = 100 * longN / run.intervals.length;
+          const fr = run.frames;
+          const part = (down) => {
+            const all = fr.filter(f => f.down === down);
+            const bad = all.filter(f => f.iv > thr).length;
+            return { n: all.length, pct: all.length ? 100 * bad / all.length : null };
+          };
+          const dn = part(true), up = part(false);
+          const pctTxt = (p) => p.pct == null ? '-' : '%' + p.pct.toFixed(1) + ' (' + p.n + ' kare)';
           row('Ekran yenileme', Math.round(hz) + ' kare/sn · en uzun ' + perfMs(iv.max) + ' · takılan ' +
-            perfTag(pct > 5, longN + ' kare (%' + pct.toFixed(1) + ')'));
+            perfTag(pct > 5, longN + ' kare (%' + pct.toFixed(1) + ')') +
+            '<br>kalem değerken ' + perfEsc(pctTxt(dn)) + ' · kalkıkken ' + perfEsc(pctTxt(up)));
+
+          // Sayfa isi: her karenin cizim/boyama isi; takilan kare araliginda ana is parcacigi ne kadar mesguldu.
+          const mains = fr.map(f => f.main).filter(v => v != null);
+          const before = [];
+          for (let i = 1; i < fr.length; i++) {
+            if (fr[i].iv > thr) before.push(perfBusyIn(run, fr[i].t - fr[i].iv, fr[i].t));
+          }
+          const ms = perfStats(mains), mb = perfStats(before);
+          row('Sayfa işi (kare başına)', ms
+            ? 'orta ' + perfMs(ms.med) + ' · %95 ' + perfTag(ms.p95 > iv.med * 0.6, perfMs(ms.p95)) +
+              '<br>takılan karelerde ana iş parçacığı meşgul orta ' + perfMs(mb ? mb.med : null)
+            : 'ölçülemedi');
+          diag = { pct: pct, med: iv.med, before: mb ? mb.med : null, dn: dn, up: up };
+        }
+
+        if (run.loaf) {
+          const lf = run.loaf;
+          if (!lf.length) {
+            row('Uzun kareler (>50 ms)', perfTag(false, 'yok'));
+          } else {
+            const maxD = Math.max.apply(null, lf.map(x => x.d));
+            const sc = lf.reduce((a, x) => a + x.script, 0);
+            const rd = lf.reduce((a, x) => a + x.render, 0);
+            const names = {};
+            lf.forEach(x => { if (x.top) names[x.top.name] = (names[x.top.name] || 0) + x.top.d; });
+            const topName = Object.keys(names).sort((a, b) => names[b] - names[a])[0];
+            row('Uzun kareler (>50 ms)', perfTag(lf.length > 3, lf.length + ' adet') + ' · en uzun ' + perfMs(maxD) +
+              '<br>betik ' + perfMs(sc) + ' · boyama ' + perfMs(rd) +
+              (topName ? '<br>en çok: ' + perfEsc(String(topName).slice(0, 60)) : ''));
+          }
+          if (diag) diag.loafN = lf.length;
+        } else {
+          row('Uzun kareler (>50 ms)', 'desteklenmiyor');
         }
         const wk = ip && perfStats(ip.work);
         row('Kalem çizim işi (kare başına)', wk
@@ -1628,7 +1783,34 @@ object WebViewerHtml {
           row('Video', 'görüntü yok / ölçülemedi');
         }
         if (v1 && v1.vqTotal != null && v0 && v0.vqTotal != null) {
-          row('Oynatıcı', 'gösterilen ' + (v1.vqTotal - v0.vqTotal) + ' · atlanan ' + (v1.vqDropped - v0.vqDropped));
+          let extra = '';
+          const vf = run.vf;
+          if (vf && vf.n) {
+            const g = perfStats(vf.gaps), l = perfStats(vf.lat);
+            extra = '<br>' + (l ? 'alındıktan ekrana orta ' + perfMs(l.med) + ' · %95 ' + perfMs(l.p95) + ' · ' : '') +
+              'kare arası en uzun ' + perfMs(g ? g.max : null);
+          }
+          row('Oynatıcı', 'gösterilen ' + (v1.vqTotal - v0.vqTotal) + ' · atlanan ' + (v1.vqDropped - v0.vqDropped) + extra);
+        }
+        if (diag) {
+          // Kaba bir teshis; dayandigi sayilar satirda yazilir ki yanlis karar fotografta gorulsun.
+          let src, bad = true;
+          if (diag.pct < 5) {
+            src = 'takılma yok denecek kadar az'; bad = false;
+          } else if (diag.before == null) {
+            src = 'belirlenemedi (sayfa işi ölçülemedi)';
+          } else if (diag.before > diag.med * 0.6) {
+            src = 'sayfa işi (tarayıcının ana iş parçacığı)';
+          } else {
+            src = 'ekran kartı / ekrana birleştirme (sayfa işi kısa) – chrome://gpu sayfasına bakın';
+          }
+          let pen = '';
+          if (diag.pct >= 5 && diag.dn.pct != null && diag.up.pct != null && diag.up.n >= 20) {
+            pen = diag.dn.pct > diag.up.pct * 2 ? 'yazarken artıyor' : 'kalemden bağımsız';
+          }
+          row('Olası kaynak', perfTag(bad, src) + (pen ? ' · ' + perfEsc(pen) : '') +
+            '<br><span class="pf-text">takılan karede meşgul ' + perfMs(diag.before) + ' / kare ' + perfMs(diag.med) +
+            ' · takılma %' + diag.pct.toFixed(1) + '</span>');
         }
         const chromeVer = (navigator.userAgent.match(/Chrome\/(\d+)/) || [])[1] || '?';
         row('Cihaz', 'Chrome ' + chromeVer + ' · ' + (navigator.hardwareConcurrency || '?') + ' çekirdek · ' +
