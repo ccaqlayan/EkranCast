@@ -250,7 +250,8 @@ class LanSignalingServer(
   }
 
   fun unregisterViewer(clientId: String) {
-    // Onay bekleyen koprü izleyicisi ayrildi: beklemesi biter.
+    // Kisa bekleme ya da onay bekleyen koprü izleyicisi ayrildi: beklemesi biter.
+    bridgeGrace.remove(clientId)?.complete(false)
     bridgePending.remove(clientId)?.complete(false)
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
@@ -260,16 +261,18 @@ class LanSignalingServer(
       BroadcastSessionHub.updateConnectedViewers(sessions.size)
       signalingBridge?.onClientDisconnected(clientId)
       // Site koprusunde sayfa yenilenince eski baglantinin "gitti"si yenisinin "geldi"sinden sonra gelir.
-      // Bagli baska tahta kalmadiysa bekleyen koprü izleyicisi artik "ilk baglanan"dir: onaysiz girer.
-      if (sessions.isEmpty() && admitting.get() == 0) {
-        for ((id, d) in bridgePending) {
-          if (d.complete(true)) AppLog.i("baglanti", "koprü tahta ${shortId(id)}: baska tahta kalmadi, onaysiz girdi")
-        }
+      // Yalnizca ayrilan bir KOPRÜ izleyicisiyse ve kisa bekleme suresindeki yeni koprü izleyicisi varsa o girer.
+      // Tablette onay sorusu acilmis istek ve yerel ag/USB tahtasinin ayrilmasi hic kimseyi onaysiz sokmaz.
+      if (clientId.startsWith(REMOTE_CLIENT_PREFIX) && sessions.isEmpty() && admitting.get() == 0) {
+        for ((_, d) in bridgeGrace) d.complete(true)
       }
     }
   }
 
-  /** Onay bekleyen site koprusu izleyicileri (id -> karar). */
+  /** Bagli tahta varken gelen koprü izleyicisi once kisa sure bekler (ayni sayfanin yenilenmesi olabilir). */
+  private val bridgeGrace = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+  /** Tablette onay bekleyen site koprusu izleyicileri (id -> karar). */
   private val bridgePending = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
   private fun shortId(clientId: String) = clientId.removePrefix(REMOTE_CLIENT_PREFIX).take(8)
@@ -294,7 +297,33 @@ class LanSignalingServer(
       AppLog.i("baglanti", "koprü tahta ${shortId(id)} girdi: ilk baglanan")
       return
     }
+    val grace = CompletableDeferred<Boolean>()
+    bridgeGrace[id] = grace
+    serverScope.launch {
+      // Kisa bekleme: ayni tahtanin site sayfasi yenilendiyse eski baglantinin "gitti"si birazdan gelir.
+      withTimeoutOrNull(BRIDGE_RELOAD_GRACE_MS) { grace.await() }
+      val graceResult = if (grace.isCompleted) grace.getCompleted() else null
+      if (graceResult == false) return@launch // izleyici ayrildi
+      if (graceResult == true) {
+        bridgeGrace.remove(id)
+        AppLog.i("baglanti", "koprü tahta ${shortId(id)} girdi: ayni sayfanin yenilenmesi (oteki koprü baglantisi ayrildi)")
+        registerViewer(session)
+        return@launch
+      }
+      admitBridgeAfterGrace(session, grace)
+    }
+  }
+
+  private suspend fun admitBridgeAfterGrace(session: ViewerSession, grace: CompletableDeferred<Boolean>) {
+    val id = session.clientId
     val others = sessions.size
+    // Reddedilen ogrenci sayfayi yeniledikce tablete soru yagmasin: koprü istekleri de dakikada en cok 5.
+    if (!allowApprovalRequestFrom(BRIDGE_RATE_KEY)) {
+      bridgeGrace.remove(id)
+      AppLog.i("baglanti", "koprü tahta ${shortId(id)} reddedildi: cok sik istek")
+      runCatching { session.sendText("""{"type":"auth_denied","reason":"cok_fazla_istek"}""") }
+      return
+    }
     val decision = CompletableDeferred<Boolean>()
     val accepted = synchronized(pendingDecisions) {
       if (pendingDecisions.size >= MAX_PENDING_APPROVALS) {
@@ -305,14 +334,19 @@ class LanSignalingServer(
       }
     }
     if (!accepted) {
+      bridgeGrace.remove(id)
       AppLog.i("baglanti", "koprü tahta ${shortId(id)} reddedildi: bekleyen istek cok")
-      serverScope.launch { runCatching { session.sendText("""{"type":"auth_denied","reason":"mesgul"}""") } }
+      runCatching { session.sendText("""{"type":"auth_denied","reason":"mesgul"}""") }
       return
     }
+    // Once onay kaydi, sonra bekleme kaydi kaldirilir: arada gelen "gitti" ikisinden birini mutlaka bulur.
     bridgePending[id] = decision
-    // Karar ile kayit arasinda oteki tahta ayrildiysa bu izleyici artik ilk baglanandir.
-    if (sessions.isEmpty() && admitting.get() == 0) decision.complete(true)
-    serverScope.launch {
+    if (bridgeGrace.remove(id) == null || (grace.isCompleted && grace.getCompleted() == false)) {
+      bridgePending.remove(id)
+      pendingDecisions.remove(id)
+      return
+    }
+    run {
       AppLog.i("baglanti", "koprü tahta ${shortId(id)} onay istiyor (bagli: $others)")
       BroadcastSessionHub.addPendingViewerRequest(
         PendingViewerRequest(id, "site köprüsü", "Site üzerinden" + if (others > 0) " · şu an $others tahta bağlı" else ""),
@@ -326,7 +360,7 @@ class LanSignalingServer(
       }
       // "gitti" bekleme kaydini once kaldirdiysa izleyici ayrilmistir: kaydedilmez.
       val stillHere = bridgePending.remove(id) != null
-      if (!stillHere) return@launch
+      if (!stillHere) return@run
       if (approved == true) {
         AppLog.i("baglanti", "koprü tahta ${shortId(id)} onaylandi")
         runCatching { session.sendText(authOkMessage(issueToken(), approved = true)) }
@@ -355,6 +389,7 @@ class LanSignalingServer(
   fun remoteViewerCount(): Int = sessions.keys.count { it.startsWith(REMOTE_CLIENT_PREFIX) }
 
   fun unregisterAllRemoteViewers() {
+    for (id in bridgeGrace.keys.toList()) bridgeGrace.remove(id)?.complete(false)
     for (id in bridgePending.keys.toList()) bridgePending.remove(id)?.complete(false)
     val remoteIds = sessions.keys.filter { it.startsWith(REMOTE_CLIENT_PREFIX) }
     for (id in remoteIds) {
@@ -1022,6 +1057,10 @@ class LanSignalingServer(
     private const val DIRECT_SWITCH_WAIT_MS = 1_000L
     private const val MAX_PENDING_DIRECT_FRAMES = 500
     private const val MAX_DIAG_PER_MINUTE = 60
+    private const val BRIDGE_RATE_KEY = "site-kopru"
+
+    /** Koprü sayfasi yenilenince eski baglantinin ayrilmasi bu sure icinde beklenir; sonra tablette onay sorulur. */
+    internal const val BRIDGE_RELOAD_GRACE_MS = 2_500L
 
     /** Ayrilan tahta bu sure icinde ayni jetonla donerse onaysiz girer (yenileme, USB<->Wi-Fi gecisi). */
     internal const val SEAT_GRACE_MS = 90_000L

@@ -718,12 +718,35 @@ class ExampleRobolectricTest {
       waitUntil { in3.any { it.contains("auth_denied") } }
       assertEquals(2, server.remoteViewerCount())
 
-      // Bekleyen varken diger tahtalar ayrilirsa (site koprusunde sayfa yenileme) bekleyen onaysiz girer.
+      // Site sayfasi yenilendi: yeni baglanti kisa bekleme icindeyken eski koprü baglantilari ayrilir -> soru acilmadan girer.
       server.admitBridgeViewer(session("b4", in4))
-      waitUntil { pendingFor("b4") != null }
+      Thread.sleep(300)
       server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "b1")
       server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "b2")
-      waitUntil { server.remoteViewerCount() == 1 && pendingFor("b4") == null }
+      waitUntil { server.remoteViewerCount() == 1 }
+      assertTrue(in4.none { it.contains("auth_pending") })
+      assertEquals(null, pendingFor("b4"))
+
+      // Tablette soru acildiktan sonra yerel ag/USB tahtasinin ayrilmasi bekleyeni ICERI ALMAZ.
+      val lan = object : com.example.server.ViewerSession {
+        override val clientId: String = "yerel-tahta"
+        override suspend fun sendText(raw: String) = Unit
+      }
+      server.registerViewer(lan)
+      server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "b4")
+      val in5 = java.util.Collections.synchronizedList(mutableListOf<String>())
+      server.admitBridgeViewer(session("b5", in5))
+      waitUntil { pendingFor("b5") != null }
+      server.unregisterViewer("yerel-tahta")
+      Thread.sleep(400)
+      assertTrue(pendingFor("b5") != null)
+      assertEquals(0, server.remoteViewerCount())
+
+      // Koprü istekleri dakikada en cok 5 (b2, b3, b5 + iki tane daha); altincisi cok_fazla_istek ile reddedilir.
+      server.registerViewer(lan)
+      val inboxes = (6..8).map { java.util.Collections.synchronizedList(mutableListOf<String>()) }
+      (6..8).forEachIndexed { i, n -> server.admitBridgeViewer(session("b$n", inboxes[i])) }
+      waitUntil { inboxes.count { box -> box.any { it.contains("cok_fazla_istek") } } == 1 }
     } finally {
       server.release()
     }
