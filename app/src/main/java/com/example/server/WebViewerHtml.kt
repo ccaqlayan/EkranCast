@@ -2095,7 +2095,13 @@ object WebViewerHtml {
       let usbLastScale = 0;
       // Cozucu modlari sirayla denenir: Linux'ta donanim cozucusu (VA-API) takilabilir, yazilim cozucusu yedektir.
       const USB_MODES = ['no-preference', 'prefer-software'];
-      let usbModeIdx = 0;
+      // Bu tahtada donanim cozucusu bozuksa (ilk karede hata, yazilimla calisiyor) tarayici bunu hatirlar:
+      // sonraki baglantida dogrudan yazilimla baslanir, ilk goruntu hatasiz ve daha erken gelir.
+      const USB_HW_BAD_KEY = 'ekrancast_usb_donanim_bozuk';
+      let usbHwBadSaved = false;
+      try { usbHwBadSaved = localStorage.getItem(USB_HW_BAD_KEY) === '1'; } catch (_) {}
+      let usbModeIdx = usbHwBadSaved ? 1 : 0;
+      let usbHwFailedNow = false;
       const usbStats = { packets: 0, decoded: 0, dropped: 0, bytes: 0, decodeMsSum: 0, decodeN: 0, codec: '', hw: '',
         mode: '', errors: 0, lastError: '', support: '', firstKey: false, firstDecoded: false, firstShown: false, giveUp: '' };
 
@@ -2211,6 +2217,7 @@ object WebViewerHtml {
           usbGiveUp('denenecek cozucu modu kalmadi (' + why + ')');
           return;
         }
+        if (usbModeIdx === 0 && /hata/.test(why)) usbHwFailedNow = true;
         usbModeIdx = i;
         sendDiag('usb cozucu modu -> ' + USB_MODES[i] + ' (' + why + ')');
         s.needKey = true;
@@ -2455,7 +2462,10 @@ object WebViewerHtml {
         if (!usbStats.firstDecoded) {
           usbStats.firstDecoded = true;
           sendDiag('usb ilk kare cozuldu: ' + frame.codedWidth + 'x' + frame.codedHeight + ' ' + (frame.format || '?') +
-            ' · mod ' + USB_MODES[usbModeIdx]);
+            ' · mod ' + USB_MODES[usbModeIdx] + (usbHwBadSaved ? ' (donanim cozucusu bu tahtada bozuk, hatirlandi)' : ''));
+          if (usbHwFailedNow && USB_MODES[usbModeIdx] === 'prefer-software' && !usbHwBadSaved) {
+            try { localStorage.setItem(USB_HW_BAD_KEY, '1'); usbHwBadSaved = true; } catch (_) {}
+          }
         }
         const t0 = s.submitAt.get(frame.timestamp);
         if (t0 !== undefined) {
