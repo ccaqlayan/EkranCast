@@ -2157,16 +2157,6 @@ object WebViewerHtml {
       }
 
       // Tahta ekranina yetecek olcek: tabletin dogal uzun kenari, son olcek ve gelen ayarin genisliginden bulunur.
-      function usbAutoScale(cfg) {
-        const cur = usbLastScale > 0 ? usbLastScale : 100;
-        const encLong = Math.max(Number(cfg.width) || 0, Number(cfg.height) || 0);
-        if (!encLong) return 100;
-        const nativeLong = encLong * 100 / cur;
-        const boardLong = Math.max(screen.width, screen.height) * (window.devicePixelRatio || 1);
-        const want = 100 * boardLong / nativeLong;
-        return Math.max(40, Math.min(100, Math.ceil(want / 5) * 5));
-      }
-
       // Goruntu gercekten akarken mi (sayaclar yalnizca o zaman isler)?
       function usbClockRunning() {
         return currentBroadcastStatus === 'LIVE' && !isTabletScreenOff;
@@ -2393,13 +2383,12 @@ object WebViewerHtml {
         connBadge.className = 'badge live';
         connText.textContent = transportLabel();
         if (!usbQualitySent && (lastLocalQualityEditAt === 0 || performance.now() - lastLocalQualityEditAt > 2000)) {
-          // Kablo genis ama cozme tahtanin isi: tahta ekranina yetecek cozunurluk ve yuksek kalite istenir
-          // (2800 piksellik tableti 1920 piksellik tahtada yazilimla cozmek eski islemciye agir gelir).
+          // USB kablo genis: en yuksek netlik (olcek %100, kalite %100) ve 30 kare/sn kendiliginden istenir.
+          // Cozunurluk USB'de dusurulmez; 30'un ustu eski tahtalarda yazilimla cozmeye yetismiyor.
           usbQualitySent = true;
-          const scale = usbAutoScale(msg);
-          sendDiag('usb kalite istegi: olcek ' + scale + ' (tablet olcegi ' + (usbLastScale || '?') + ', ekran ' +
+          sendDiag('usb kalite istegi: olcek 100, kalite 100, 30 fps (tablet olcegi ' + (usbLastScale || '?') + ', ekran ' +
             screen.width + 'x' + screen.height + ' dpr ' + (window.devicePixelRatio || 1) + ')');
-          sendJson({ type: 'stream_config', resolutionScale: scale, fps: 30, quality: 85 });
+          sendJson({ type: 'stream_config', resolutionScale: 100, fps: 30, quality: 100 });
         }
       }
 

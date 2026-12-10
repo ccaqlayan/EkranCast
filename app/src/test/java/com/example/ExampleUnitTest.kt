@@ -31,7 +31,7 @@ class ExampleUnitTest {
   fun `viewer html has usb decoder fallback diagnostics and token handoff`() {
     val html = com.example.server.WebViewerHtml.buildHtml()
     for (needle in listOf(
-      "'prefer-software'", "function usbGiveUp", "isConfigSupported", "type: 'diag'", "function usbAutoScale",
+      "'prefer-software'", "function usbGiveUp", "isConfigSupported", "type: 'diag'", "resolutionScale: 100, fps: 30, quality: 100",
       "'&j=' + t", "msg.onay", "USB görüntü durumu", "12 sn icinde ekrana kare gelmedi",
     )) {
       assertTrue("eksik: $needle", html.contains(needle))
