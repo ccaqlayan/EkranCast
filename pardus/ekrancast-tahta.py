@@ -6,7 +6,8 @@ EkranCast Tahta karsilama penceresi (Pardus / Linux, GTK3).
 Tam ekran, dokunmatik tahtaya uygun pencere: hatirlanan tabletler (BAGLAN), yeni tablet icin karekod,
 USB durumu, ayarlar ve sorun giderme. Eslesme/arama/imza mantigi pencerede degil, ayni klasordeki
 ekrancast-kablosuz.py yardimcisindadir (127.0.0.1:38081); pencere onun API'sini kullanir.
-Goruntu (simdilik) Chrome'un uygulama penceresinde acilir: ekrancast-usb.sh --ac ADRES.
+Goruntu hizli goruntuleyicide (ekrancast-goruntu.py) acilir, olmazsa Chrome'da: ekrancast-usb.sh --ac ADRES.
+"Chrome'da" dugmeleri her zaman Chrome'u acar: ekrancast-usb.sh --chrome ADRES.
 
 Kullanim: ekrancast-tahta.py [--sinama [qr_vektorleri.txt]]
 python3.7 uyumlu. GTK (python3-gi) yalnizca pencere acilirken yuklenir; yoksa cikis kodu 3 (betik eski sayfayi acar).
@@ -33,6 +34,7 @@ STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser(
 LOG = os.path.join(STATE_DIR, "kayit.txt")
 HAZIR = os.path.join(STATE_DIR, "tahta-hazir")
 KIOSK = os.path.join(STATE_DIR, "kiosk")
+CHROME = os.path.join(STATE_DIR, "chrome")
 AUTOSTART = os.path.join(os.path.expanduser("~/.config/autostart"), "ekrancast-usb.desktop")
 BETIK = os.path.join(DIR, "ekrancast-usb.sh")
 YARDIMCI = os.path.join(DIR, "ekrancast-kablosuz.py")
@@ -116,12 +118,12 @@ def yardimciyi_baslat():
         kayit("Kablosuz yardimci baslatilamadi: %s" % e)
 
 
-def goruntuyu_ac(adres):
-    """Goruntuyu Chrome'da acar (uygulama penceresi ya da kiosk; secimi betik yapar)."""
+def goruntuyu_ac(adres, chrome=False):
+    """Goruntuyu acar: hizli goruntuleyici (olmazsa Chrome) ya da chrome=True ise dogrudan Chrome. Secimi betik yapar."""
     if not adres or not adres.startswith("http"):
         return False
     try:
-        subprocess.Popen(["bash", BETIK, "--ac", adres], stdin=subprocess.DEVNULL,
+        subprocess.Popen(["bash", BETIK, "--chrome" if chrome else "--ac", adres], stdin=subprocess.DEVNULL,
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         return True
     except Exception as e:
@@ -415,6 +417,7 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
             self.usb_serit = Gtk.Box(spacing=self.p(18))
             self.usb_serit.get_style_context().add_class("usb-serit")
             self.usb_serit.pack_start(etiket("Tablet kabloyla bağlı. Görüntü kablodan gelir; Wi-Fi gerekmez.", "metin"), True, True, 0)
+            self.usb_serit.pack_start(dugme("Chrome'da aç", True, lambda: self.usb_ac(True)), False, False, 0)
             self.usb_serit.pack_start(dugme("GÖRÜNTÜYÜ AÇ", False, self.usb_ac), False, False, 0)
             self.usb_serit.set_no_show_all(True)
             kok.pack_start(self.usb_serit, False, False, 0)
@@ -546,6 +549,10 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
             kutu.pack_start(bilgi, True, True, 0)
             if t["cevrimici"]:
                 bekliyor = self.bekleyen == t["k"]
+                c = dugme("Chrome'da", True, lambda k=t["k"]: self.baglan(k, True))
+                c.set_sensitive(not bekliyor)
+                c.set_valign(Gtk.Align.CENTER)
+                kutu.pack_start(c, False, False, 0)
                 b = dugme("Bağlanıyor…" if bekliyor else "BAĞLAN", False, lambda k=t["k"]: self.baglan(k))
                 b.set_sensitive(not bekliyor)
                 b.set_valign(Gtk.Align.CENTER)
@@ -639,8 +646,8 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
             threading.Thread(target=calis, daemon=True).start()
 
         # ------------------------------------------------ eylemler
-        def goruntu(self, adres):
-            if goruntuyu_ac(adres):
+        def goruntu(self, adres, chrome=False):
+            if goruntuyu_ac(adres, chrome):
                 GLib.timeout_add(1200, lambda: (self.iconify(), False)[1])
 
         def yeni_kod(self):
@@ -648,11 +655,11 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
             self.tamam_zamani = None
             self.arka(lambda: api_post("/api/eslesme/baslat"))
 
-        def usb_ac(self):
+        def usb_ac(self, chrome=False):
             if self.son and self.son.get("usbAdres"):
-                self.goruntu(self.son["usbAdres"])
+                self.goruntu(self.son["usbAdres"], chrome)
 
-        def baglan(self, k):
+        def baglan(self, k, chrome=False):
             self.bekleyen = k
             self.son_imza = None
             self.adres_mesaji.set_text("Tablete bağlanılıyor…")
@@ -662,7 +669,7 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
                 self.son_imza = None
                 if j and j.get("tamam") and j.get("adres"):
                     self.adres_mesaji.set_text("")
-                    self.goruntu(j["adres"])
+                    self.goruntu(j["adres"], chrome)
                 else:
                     self.adres_mesaji.set_text((j or {}).get("hata") or "Tablete ulaşılamadı.")
 
@@ -729,6 +736,16 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
                 except Exception as e:
                     kayit("Kiosk ayari yazilamadi: %s" % e)
 
+            def chrome(acik):
+                try:
+                    if acik:
+                        os.makedirs(STATE_DIR, exist_ok=True)
+                        open(CHROME, "w").close()
+                    elif os.path.exists(CHROME):
+                        os.remove(CHROME)
+                except Exception as e:
+                    kayit("Chrome ayari yazilamadi: %s" % e)
+
             def oturum(acik):
                 try:
                     if acik:
@@ -742,6 +759,9 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
 
             self.ayar_satiri(alan, "Görüntüyü tam ekran (kiosk) aç",
                              "Açıkken görüntü penceresinden yalnızca Alt+F4 ile çıkılır.", os.path.exists(KIOSK), kiosk)
+            self.ayar_satiri(alan, "Görüntüyü Chrome'da aç (yedek yol)",
+                             "Kapalıyken görüntü EkranCast'in hızlı görüntüleyicisinde açılır; açılamazsa "
+                             "kendiliğinden Chrome'a geçilir.", os.path.exists(CHROME), chrome)
             self.ayar_satiri(alan, "Oturum açılınca arka planda başlat",
                              "Tablet kabloyla takılınca görüntü kendiliğinden açılır.", os.path.exists(AUTOSTART), oturum)
             alt = Gtk.Box(spacing=self.p(12))

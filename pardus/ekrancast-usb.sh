@@ -6,7 +6,8 @@
 # Kullanim:
 #   ekrancast-usb.sh            Arka plan izleyicisini baslatir (calismiyorsa); kablo takili degilse karsilama
 #                               penceresini (GTK) acar, pencere acilamazsa tarayicidaki baglan sayfasini.
-#   ekrancast-usb.sh --ac ADRES Goruntuyu Chrome'un uygulama penceresinde (ya da kiosk) acar.
+#   ekrancast-usb.sh --ac ADRES Goruntuyu acar: hizli goruntuleyici (ekrancast-goruntu.py; GStreamer), olmazsa Chrome.
+#   ekrancast-usb.sh --chrome ADRES  Goruntuyu her zaman Chrome'da acar (yedek yol; acik goruntuleyiciyi kapatir).
 #   ekrancast-usb.sh --arka     Arka plan izleyicisi (oturum acilinca kendiliginden calisir).
 #   ekrancast-usb.sh --deneme   Uygunluk denemesi: her adimi yazar, kayit dosyasi birakir.
 #   ekrancast-usb.sh --adb-indir  Google'in resmi platform-tools paketinden adb'yi indirir.
@@ -38,6 +39,11 @@ USB_STATE="$STATE_DIR/usb-durum"
 # Bu dosya varsa goruntu kiosk (tam ekran, cikis Alt+F4) acilir
 KIOSK_FLAG="$STATE_DIR/kiosk"
 NATIVE_READY="$STATE_DIR/tahta-hazir"
+# Hizli goruntuleyici (Asama 2). Hata koduyla kapanirsa ayni adres Chrome'da acilir.
+VIEWER="$DIR/ekrancast-goruntu.py"
+VIEWER_PID="$STATE_DIR/goruntuleyici.pid"
+# Bu dosya varsa goruntu hep Chrome'da acilir (karsilama penceresi > Ayarlar)
+CHROME_FLAG="$STATE_DIR/chrome"
 
 # Kendi adb sunucumuz (5038): baska bir programin (or. CastSlate) adb'siyle surum kavgasi olmasin.
 export ANDROID_ADB_SERVER_PORT="${ANDROID_ADB_SERVER_PORT:-5038}"
@@ -123,6 +129,53 @@ open_url() {
     fi
   done
   nohup xdg-open "$url" >/dev/null 2>&1 &
+}
+
+# Hizli goruntuleyici calisiyor mu? (pid dosyasini goruntuleyici yazar, kapanirken siler)
+viewer_running() {
+  local pid
+  pid="$(cat "$VIEWER_PID" 2>/dev/null)"
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && grep -q 'ekrancast-goruntu' "/proc/$pid/cmdline" 2>/dev/null
+}
+
+stop_viewer() {
+  local pid i
+  viewer_running || return 0
+  pid="$(cat "$VIEWER_PID" 2>/dev/null)"
+  kill "$pid" 2>/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.2
+  done
+  kill -9 "$pid" 2>/dev/null
+}
+
+# Goruntuyu ac: hizli goruntuleyici; yoksa, ayar Chrome ise ya da goruntuleyici kendi hata koduyla kapanirsa Chrome.
+# Bilerek kapatilan goruntuleyici (TERM/KILL/INT: 143/137/130) Chrome acmaz; cokme (139 vb.) acar.
+open_view() {
+  local url="$1"
+  if [ -f "$CHROME_FLAG" ] || [ ! -f "$VIEWER" ] || ! command -v python3 >/dev/null 2>&1; then
+    open_url "$url"
+    return 0
+  fi
+  stop_viewer
+  (
+    python3 "$VIEWER" "$url" >> "$LOG" 2>&1
+    rc=$?
+    case "$rc" in
+      0|130|137|143) ;;
+      *)
+        log "Hizli goruntuleyici kod $rc ile kapandi; Chrome'da aciliyor"
+        case "$rc" in
+          2) notify "Hızlı görüntüleyici bu tahtada çalışamadı; görüntü Chrome'da açıldı." ;;
+          4) notify "Tablet uygulaması eski; görüntü Chrome'da açıldı. Tableti güncelleyin." ;;
+          *) notify "Hızlı görüntüleyici kapandı; görüntü Chrome'da açıldı." ;;
+        esac
+        open_url "$url"
+        ;;
+    esac
+  ) </dev/null >/dev/null 2>&1 &
+  disown 2>/dev/null || true
 }
 
 # Karsilama penceresinin gosterdigi USB durumu; yalnizca degisince yazilir.
@@ -220,7 +273,7 @@ run_daemon() {
                 break
               fi
             done
-            [ -z "$page_open" ] && open_url "$PAGE_URL"
+            [ -z "$page_open" ] && ! viewer_running && open_view "$PAGE_URL"
           else
             if [ "$launched" != "$serial" ]; then
               launched="$serial"
@@ -328,8 +381,8 @@ run_open() {
   # Kablo takili ve goruntu sayfasi kapaliysa dogrudan goruntu acilir.
   local h
   h="$(health)"
-  if echo "$h" | grep -q '"broadcastStatus"' && ! echo "$h" | grep -q '"usbViewers":[1-9]'; then
-    open_url "$PAGE_URL"
+  if echo "$h" | grep -q '"broadcastStatus"' && ! echo "$h" | grep -q '"usbViewers":[1-9]' && ! viewer_running; then
+    open_view "$PAGE_URL"
     return
   fi
   if start_wireless_if_needed; then
@@ -351,7 +404,15 @@ run_open() {
 # Karsilama penceresinden: goruntuyu ac (yalnizca http adresleri).
 run_ac() {
   case "${1:-}" in
-    http://*) open_url "$1" ;;
+    http://*) open_view "$1" ;;
+    *) echo "Gecersiz adres" >&2; return 1 ;;
+  esac
+}
+
+# Yedek yol: goruntuyu Chrome'da ac (acik hizli goruntuleyici koltugu bosaltsin diye once kapatilir).
+run_chrome() {
+  case "${1:-}" in
+    http://*) stop_viewer; open_url "$1" ;;
     *) echo "Gecersiz adres" >&2; return 1 ;;
   esac
 }
@@ -397,6 +458,15 @@ try:
 except Exception:
     print("tkinter: YOK")
 PY
+  echo "-- Hizli goruntuleyici"
+  if [ -f "$CHROME_FLAG" ]; then
+    echo "Ayar: goruntu hep Chrome'da aciliyor (karsilama penceresi > Ayarlar)"
+  fi
+  if [ -f "$VIEWER" ]; then
+    timeout 20 python3 "$VIEWER" --hat-sinama 2>&1
+  else
+    echo "ekrancast-goruntu.py: YOK"
+  fi
   echo "Ses araclari: pacat=$(command -v pacat >/dev/null && echo var || echo yok) aplay=$(command -v aplay >/dev/null && echo var || echo yok)"
   echo "libavcodec: $(ldconfig -p 2>/dev/null | grep -c 'libavcodec.so') kayit"
   echo "VA-API: $(ls /usr/lib/x86_64-linux-gnu/dri/ 2>/dev/null | grep -c '_drv_video.so') surucu"
@@ -489,5 +559,6 @@ case "${1:-}" in
   --deneme) run_test ;;
   --adb-indir) download_adb ;;
   --ac) run_ac "${2:-}" ;;
+  --chrome) run_chrome "${2:-}" ;;
   *) run_open ;;
 esac

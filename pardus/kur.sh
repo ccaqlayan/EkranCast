@@ -10,10 +10,10 @@ AUTOSTART="$HOME/.config/autostart"
 
 echo "EkranCast Tahta kuruluyor: $DEST"
 mkdir -p "$DEST" "$APPS" "$AUTOSTART"
-for f in ekrancast-usb.sh ekrancast-kablosuz.py ekrancast-tahta.py ekrancast_qr.py baglan.html qr.js deneme.sh bekle.html ekrancast.png kaldir.sh bt-usb-izni.sh BENIOKU.txt; do
+for f in ekrancast-usb.sh ekrancast-kablosuz.py ekrancast-tahta.py ekrancast-goruntu.py ekrancast_qr.py baglan.html qr.js deneme.sh bekle.html ekrancast.png kaldir.sh bt-usb-izni.sh BENIOKU.txt; do
   if [ -f "$SRC/$f" ]; then cp -f "$SRC/$f" "$DEST/"; fi
 done
-chmod +x "$DEST/ekrancast-usb.sh" "$DEST/ekrancast-tahta.py" "$DEST/ekrancast-kablosuz.py" "$DEST/deneme.sh" "$DEST/kaldir.sh" "$DEST/bt-usb-izni.sh" 2>/dev/null || true
+chmod +x "$DEST/ekrancast-usb.sh" "$DEST/ekrancast-tahta.py" "$DEST/ekrancast-goruntu.py" "$DEST/ekrancast-kablosuz.py" "$DEST/deneme.sh" "$DEST/kaldir.sh" "$DEST/bt-usb-izni.sh" 2>/dev/null || true
 
 # Pakette adb varsa (internetsiz kurulum) onu kullan; yoksa Google'dan indir.
 if [ -x "$SRC/platform-tools/adb" ]; then
@@ -74,6 +74,7 @@ fi
 pkill -f "ekrancast-usb.sh --arka" 2>/dev/null || true
 pkill -f "ekrancast-kablosuz.py" 2>/dev/null || true
 pkill -f "ekrancast-tahta.py" 2>/dev/null || true
+pkill -f "ekrancast-goruntu.py" 2>/dev/null || true
 
 # Izleyiciyi simdi baslat
 nohup "$DEST/ekrancast-usb.sh" --arka >/dev/null 2>&1 &

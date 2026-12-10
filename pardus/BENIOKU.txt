@@ -54,7 +54,14 @@ KARŞILAMA PENCERESİ
   solda hatırlanan tabletler (BAĞLAN), sağda yeni tablet için karekod ve 8 haneli kod, üstte USB durumu.
 - Alttaki Ayarlar: görüntüyü tam ekran (kiosk) açma, oturum açılınca başlatma, programı kaldırma.
 - Alttaki Sorun giderme: uygunluk denemesini pencerede çalıştırır; sonucun fotoğrafını gönderebilirsiniz.
-- Görüntü Chrome'un adres çubuğu olmayan uygulama penceresinde açılır.
+- Görüntü EkranCast'in kendi hızlı görüntüleyicisinde açılır (ekrancast-goruntu.py; GStreamer ile çözer,
+  Chrome gerekmez). Üstteki şeritte "Chrome'da aç", "Ölçüm" (F2), "Küçült" ve "Kapat" vardır; Esc kapatır.
+- Yedek yol: tablet kartlarındaki "Chrome'da" ve USB şeridindeki "Chrome'da aç" düğmeleri görüntüyü Chrome'da
+  açar. Hızlı görüntüleyici açılamazsa görüntü kendiliğinden Chrome'da açılır. Her zaman Chrome isterseniz:
+  Ayarlar > "Görüntüyü Chrome'da aç".
+- Hızlı görüntüleyici için gereken paketler (çoğu Pardus'ta kurulu gelir; yoksa BT sorumlusu kurar):
+  gstreamer1.0-libav gir1.2-gstreamer-1.0 gir1.2-gst-plugins-base-1.0 gstreamer1.0-plugins-base
+  (isteğe bağlı: gstreamer1.0-gtk3). Sorun giderme raporundaki "Hızlı görüntüleyici" bölümü durumu yazar.
 - "Küçült" pencereyi simgeye küçültür, "Kapat" kapatır; ikisinde de kablo izleme arka planda sürer.
 - Pencere için python3-gi (GTK 3) gerekir (Pardus'ta kurulu gelir). Yoksa aynı içerik tarayıcıda açılır.
 
