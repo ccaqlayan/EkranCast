@@ -31,11 +31,13 @@ PORT = 38081
 UDP_PORT = 38091
 USB_PORT = 38080
 EN_COK = 20
-SURUM = "1.0.39"
+SURUM = "1.0.42"
 DIR = os.path.dirname(os.path.realpath(__file__))
 STATE_DIR = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "ekrancast-usb")
 DOSYA = os.path.join(STATE_DIR, "tabletler.json")
 LOG = os.path.join(STATE_DIR, "kayit.txt")
+USB_DURUM = os.path.join(STATE_DIR, "usb-durum")
+USB_DURUMLARI = ("yok", "baglaniyor", "bagli", "uygulama", "izin", "yetki")
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
 IPV4 = re.compile(r"^(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])(\.(25[0-5]|2[0-4][0-9]|1?[0-9]?[0-9])){3}$")
 
@@ -80,6 +82,20 @@ def kim_metni(nonce, tahta, kimlik, ip, port, eski, unut, ad):
 
 def imza(anahtar, metin):
     return hmac.new(anahtar.encode("utf-8"), metin.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def usb_durumu(dosya=None):
+    """Arka plan izleyicisinin (ekrancast-usb.sh --arka) yazdigi "durum pid"; izleyici calismiyorsa "kapali"."""
+    try:
+        with open(dosya or USB_DURUM, encoding="utf-8") as f:
+            parca = f.read().split()
+        durum, pid = parca[0], int(parca[1])
+        os.kill(pid, 0)
+        return durum if durum in USB_DURUMLARI else "yok"
+    except PermissionError:
+        return durum if durum in USB_DURUMLARI else "yok"
+    except Exception:
+        return "kapali"
 
 
 def rastgele_rakam(n):
@@ -198,7 +214,7 @@ class Kablosuz(object):
         if d == 200 and g and '"broadcastStatus"' in g:
             usb = True
         with self.kilit:
-            n = {"surum": SURUM, "tahta": self.tahta, "usb": usb, "usbAdres": self.usb_adresi(),
+            n = {"surum": SURUM, "tahta": self.tahta, "usb": usb, "usbDurum": usb_durumu(), "usbAdres": self.usb_adresi(),
                  "adresler": yerel_adresler(), "adresMesaji": self.adres_mesaji,
                  "tabletler": [{"k": t["kimlik"][:12], "ad": t["ad"] or "EkranCast Tableti",
                                 "cevrimici": self.cevrimici(t), "ip": t["ip"]} for t in self.tabletler],
@@ -575,6 +591,14 @@ def sinama():
           "hatirlanan ozeti (site ile ayni bicim)")
     m.eslesme_baslat()
     bekle(m.eslesme["qr"].startswith("ekrancast:tahta?k=" + m.eslesme["kod"]), "eslesme karekodu")
+    gd = os.path.join(tempfile.mkdtemp(), "usb-durum")
+    bekle(usb_durumu(gd) == "kapali", "usb durumu: dosya yok -> kapali")
+    with open(gd, "w") as f:
+        f.write("izin %d\n" % os.getpid())
+    bekle(usb_durumu(gd) == "izin", "usb durumu: izleyici calisiyor")
+    with open(gd, "w") as f:
+        f.write("bagli 999999999\n")
+    bekle(usb_durumu(gd) == "kapali", "usb durumu: izleyici olmus")
     for ad in ("baglan.html", "qr.js"):
         bekle(os.path.getsize(os.path.join(DIR, ad)) > 1000, "dosya " + ad)
     print("SONUC: hepsi gecti" if not hata else "SONUC: %d sinama kaldi" % len(hata))

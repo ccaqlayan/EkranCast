@@ -1,5 +1,6 @@
-EkranCast USB – Tableti USB kabloyla tahtaya bağlama (Pardus)
-==============================================================
+EkranCast Tahta – Tableti tahtaya kabloyla ya da kablosuz bağlama (Pardus)
+=========================================================================
+(Eski adı: EkranCast USB. Güncelleme aynı klasöre kurulur; eski "EkranCast USB" kısayolu kendiliğinden silinir.)
 
 Ne işe yarar?
   Tablet, tahtanın USB girişine kabloyla takılınca EkranCast görüntüsü, kalem ve dokunma Wi-Fi yerine
@@ -21,7 +22,7 @@ TABLETTE BİR KEZ YAPILACAKLAR
 
 2) KURULUM (her tahtada bir kez, yönetici yetkisi gerekmez)
   Klasörde terminal açıp:  bash kur.sh
-  - Masaüstüne ve menüye "EkranCast USB" kısayolu eklenir.
+  - Masaüstüne ve menüye "EkranCast Tahta" kısayolu eklenir.
   - Oturum açılınca arka planda çalışır: tablet takılınca EkranCast sayfası kendiliğinden açılır.
   - Tablette EkranCast kapalıysa kendiliğinden açılır.
   - İlk kurulumda Google'ın resmî "platform-tools" paketinden adb indirilir (internet gerekir).
@@ -48,12 +49,21 @@ SORUN GİDERME
 KALDIRMA
   bash ~/.local/share/ekrancast-usb/kaldir.sh
 
+KARŞILAMA PENCERESİ
+- "EkranCast Tahta" kısayoluna dokununca tam ekran karşılama penceresi açılır:
+  solda hatırlanan tabletler (BAĞLAN), sağda yeni tablet için karekod ve 8 haneli kod, üstte USB durumu.
+- Alttaki Ayarlar: görüntüyü tam ekran (kiosk) açma, oturum açılınca başlatma, programı kaldırma.
+- Alttaki Sorun giderme: uygunluk denemesini pencerede çalıştırır; sonucun fotoğrafını gönderebilirsiniz.
+- Görüntü Chrome'un adres çubuğu olmayan uygulama penceresinde açılır.
+- "Küçült" pencereyi simgeye küçültür, "Kapat" kapatır; ikisinde de kablo izleme arka planda sürer.
+- Pencere için python3-gi (GTK 3) gerekir (Pardus'ta kurulu gelir). Yoksa aynı içerik tarayıcıda açılır.
+
 KABLOSUZ BAĞLANMA (kablo ve internet gerekmez)
 - Tablet ile tahta aynı Wi-Fi ağında olsun, tablette EkranCast açık kalsın.
-- Programı açın (kablo takılı değilken "Tablete bağlan" sayfası açılır; Windows'ta simge menüsü > Tablete kablosuz bağlan).
+- Programı açın (kablo takılı değilken karşılama penceresi açılır).
 - İlk kez: sayfadaki karekodu tablette Tahtaya bağlan ekranından okutun (okunmazsa 8 haneli kodu yazın; tablet tahtanın
   adresini sorar, sayfada yazan adresle aynıysa İzin ver).
 - Sonra: tablet ağda görününce Hatırlanan tabletler listesinde BAĞLAN düğmesi çıkar.
 - Hatırlanan tableti silmek yalnızca tabletten yapılır: Bağlı tahtalar > Bu tahtada hatırlanan tabletler > Sil.
-- Tablet bulunamazsa sayfadaki "Adresle bağlan" kutusuna tablette yazan adresi girin.
+- Tablet bulunamazsa penceredeki "Adresle bağlan" kutusuna tablette yazan adresi girin.
 - Pardus'ta kablosuz bölüm için python3 gerekir (Pardus'ta kurulu gelir).

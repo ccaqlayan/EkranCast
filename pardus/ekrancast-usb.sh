@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# EkranCast USB (Pardus / Linux tahta)
+# EkranCast Tahta (Pardus / Linux tahta; eski adi EkranCast USB)
 # Tableti USB kabloyla tahtaya baglar: tabletteki EkranCast sunucusunu "adb forward" ile bu bilgisayarin
 # localhost:38080 adresine yonlendirir ve tarayicida acar. Goruntu, kalem ve dokunma kablodan gider; ag gerekmez.
 #
 # Kullanim:
-#   ekrancast-usb.sh            Arka plan izleyicisini baslatir (calismiyorsa) ve sayfayi acar.
+#   ekrancast-usb.sh            Arka plan izleyicisini baslatir (calismiyorsa); kablo takili degilse karsilama
+#                               penceresini (GTK) acar, pencere acilamazsa tarayicidaki baglan sayfasini.
+#   ekrancast-usb.sh --ac ADRES Goruntuyu Chrome'un uygulama penceresinde (ya da kiosk) acar.
 #   ekrancast-usb.sh --arka     Arka plan izleyicisi (oturum acilinca kendiliginden calisir).
 #   ekrancast-usb.sh --deneme   Uygunluk denemesi: her adimi yazar, kayit dosyasi birakir.
 #   ekrancast-usb.sh --adb-indir  Google'in resmi platform-tools paketinden adb'yi indirir.
@@ -24,10 +26,18 @@ WAIT_PAGE="$DIR/bekle.html"
 # Kablosuz baglanti yardimcisi (python3): yalnizca 127.0.0.1'de dinler, "Tablete baglan" sayfasini verir.
 WIRELESS="$DIR/ekrancast-kablosuz.py"
 WIRELESS_URL="http://127.0.0.1:38081/"
+# Karsilama penceresi (python3 + GTK3). Yoksa ya da acilamazsa tarayicidaki baglan sayfasi acilir.
+NATIVE="$DIR/ekrancast-tahta.py"
+APP_NAME="EkranCast Tahta"
 ADB_ZIP_URL="https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
 STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/ekrancast-usb"
 LOG="$STATE_DIR/kayit.txt"
 LOCK="$STATE_DIR/arka.lock"
+# Izleyicinin USB durumu (karsilama penceresi gosterir): "durum pid"
+USB_STATE="$STATE_DIR/usb-durum"
+# Bu dosya varsa goruntu kiosk (tam ekran, cikis Alt+F4) acilir
+KIOSK_FLAG="$STATE_DIR/kiosk"
+NATIVE_READY="$STATE_DIR/tahta-hazir"
 
 # Kendi adb sunucumuz (5038): baska bir programin (or. CastSlate) adb'siyle surum kavgasi olmasin.
 export ANDROID_ADB_SERVER_PORT="${ANDROID_ADB_SERVER_PORT:-5038}"
@@ -45,7 +55,7 @@ log() {
 notify() {
   log "BILDIRIM: $1"
   if command -v notify-send >/dev/null 2>&1; then
-    notify-send -a "EkranCast USB" -i "$DIR/ekrancast.png" "EkranCast USB" "$1" >/dev/null 2>&1 || true
+    notify-send -a "$APP_NAME" -i "$DIR/ekrancast.png" "$APP_NAME" "$1" >/dev/null 2>&1 || true
   fi
 }
 
@@ -97,15 +107,30 @@ ensure_adb() {
   download_adb >> "$LOG" 2>&1 || return 1
 }
 
+# Chrome'un uygulama penceresi (adres cubugu yok) ya da kiosk. Tarayici sayfalari (baglan, bekle) normal pencerede.
 open_url() {
-  local url="$1" b
+  local url="$1" mode="${2:-app}" b
   for b in google-chrome google-chrome-stable chromium chromium-browser; do
     if command -v "$b" >/dev/null 2>&1; then
-      nohup "$b" --new-window "$url" >/dev/null 2>&1 &
+      if [ "$mode" = "app" ] && [ -f "$KIOSK_FLAG" ]; then
+        nohup "$b" --kiosk "$url" >/dev/null 2>&1 &
+      elif [ "$mode" = "app" ]; then
+        nohup "$b" --app="$url" >/dev/null 2>&1 &
+      else
+        nohup "$b" --new-window "$url" >/dev/null 2>&1 &
+      fi
       return 0
     fi
   done
   nohup xdg-open "$url" >/dev/null 2>&1 &
+}
+
+# Karsilama penceresinin gosterdigi USB durumu; yalnizca degisince yazilir.
+USB_STATE_LAST=""
+usb_state() {
+  [ "$1" = "$USB_STATE_LAST" ] && return 0
+  USB_STATE_LAST="$1"
+  echo "$1 $$" > "$USB_STATE.tmp" 2>/dev/null && mv -f "$USB_STATE.tmp" "$USB_STATE" 2>/dev/null
 }
 
 # Ilk satirdaki cihaz: "SERI DURUM"
@@ -152,6 +177,7 @@ run_daemon() {
     exit 1
   fi
   "$ADB" start-server >/dev/null 2>&1
+  usb_state yok
 
   local connected="" last_state="" notified="" fail=0 launched="" line serial st port body
   while true; do
@@ -160,6 +186,7 @@ run_daemon() {
     st="$(echo "$line" | awk '{print $2}')"
 
     if [ -z "$serial" ]; then
+      usb_state yok
       if [ -n "$connected" ]; then
         log "Kablo cikti ($connected)"
         "$ADB" forward --remove "tcp:${LOCAL_PORT}" >/dev/null 2>&1
@@ -175,8 +202,10 @@ run_daemon() {
     case "$st" in
       device)
         if [ -z "$connected" ]; then
+          usb_state baglaniyor
           if port="$(forward_to_tablet "$serial")"; then
             connected="$serial"
+            usb_state bagli
             fail=0
             log "Baglandi: $serial -> tablet portu $port"
             notify "Tablet USB kabloyla bağlandı."
@@ -195,6 +224,7 @@ run_daemon() {
           else
             if [ "$launched" != "$serial" ]; then
               launched="$serial"
+              usb_state uygulama
               log "EkranCast yanit vermiyor; tablette uygulama aciliyor"
               notify "Tablette EkranCast açılıyor…"
               launch_app_on_tablet "$serial"
@@ -211,6 +241,7 @@ run_daemon() {
             if [ "$fail" -ge 3 ]; then
               log "Tunel yanit vermiyor; yeniden kuruluyor"
               connected=""
+              usb_state baglaniyor
               fail=0
             fi
           else
@@ -219,6 +250,7 @@ run_daemon() {
         fi
         ;;
       unauthorized)
+        usb_state izin
         if [ "$notified" != "auth" ]; then
           notified="auth"
           notify "Tablette çıkan 'USB hata ayıklamaya izin verilsin mi?' sorusunu 'Her zaman izin ver' işaretleyerek onaylayın."
@@ -226,6 +258,7 @@ run_daemon() {
         ;;
       no)
         # "no permissions": bu kullanici USB aygitina erisemiyor (udev izni yok).
+        usb_state yetki
         if [ "$notified" != "perm" ]; then
           notified="perm"
           notify "Bu kullanıcının USB izni yok. BT sorumlusu bir kez 'bt-usb-izni.sh' betiğini yönetici olarak çalıştırmalı."
@@ -265,32 +298,119 @@ start_daemon_if_needed() {
   fi
 }
 
+# Karsilama penceresini acar. Pencere hazir isaretini birakirsa 0; acilamazsa (GTK yok, cokme) 1.
+launch_native() {
+  [ -f "$NATIVE" ] || return 1
+  local start pid i
+  start="$(date +%s)"
+  nohup python3 "$NATIVE" >> "$LOG" 2>&1 &
+  pid=$!
+  for i in $(seq 1 40); do
+    sleep 0.5
+    if [ -f "$NATIVE_READY" ] && [ "$(stat -c %Y "$NATIVE_READY" 2>/dev/null || echo 0)" -ge "$start" ]; then
+      return 0
+    fi
+    if ! kill -0 "$pid" 2>/dev/null; then
+      # Pencere zaten aciksa ikinci kopya onu one getirip hemen cikar (hazir isareti yenilenir).
+      sleep 0.3
+      if [ -f "$NATIVE_READY" ] && [ "$(stat -c %Y "$NATIVE_READY" 2>/dev/null || echo 0)" -ge "$start" ]; then
+        return 0
+      fi
+      log "Karsilama penceresi acilamadi; tarayicidaki baglan sayfasi aciliyor"
+      return 1
+    fi
+  done
+  return 0 # yavas tahta: pencere hala aciliyor
+}
+
 run_open() {
   start_daemon_if_needed
-  if echo "$(health)" | grep -q '"broadcastStatus"'; then
+  # Kablo takili ve goruntu sayfasi kapaliysa dogrudan goruntu acilir.
+  local h
+  h="$(health)"
+  if echo "$h" | grep -q '"broadcastStatus"' && ! echo "$h" | grep -q '"usbViewers":[1-9]'; then
     open_url "$PAGE_URL"
     return
   fi
-  # Tablete baglan sayfasi (hatirlanan tabletler + karekod; kablo takilinca USB'ye gecer)
   if start_wireless_if_needed; then
+    launch_native && return
+    # Tablete baglan sayfasi (hatirlanan tabletler + karekod; kablo takilinca USB'ye gecer)
     local i
     for i in 1 2 3 4 5 6 7 8 9 10; do
       if wireless_up; then
-        open_url "$WIRELESS_URL"
+        open_url "$WIRELESS_URL" page
         return
       fi
       sleep 0.5
     done
     log "Kablosuz yardimci yanit vermedi; bekleme sayfasi aciliyor"
   fi
-  open_url "file://$WAIT_PAGE"
+  open_url "file://$WAIT_PAGE" page
+}
+
+# Karsilama penceresinden: goruntuyu ac (yalnizca http adresleri).
+run_ac() {
+  case "${1:-}" in
+    http://*) open_url "$1" ;;
+    *) echo "Gecersiz adres" >&2; return 1 ;;
+  esac
+}
+
+# Hizli goruntuleyici (Asama 2) icin tahtadaki kutuphaneler. Yalnizca okur, bir sey kurmaz.
+probe_native() {
+  echo "-- Yerel pencere ve goruntu kutuphaneleri (Asama 2 yoklamasi)"
+  echo "Masaustu: ${XDG_CURRENT_DESKTOP:-?}  Oturum: ${XDG_SESSION_TYPE:-?}"
+  if ! command -v python3 >/dev/null 2>&1; then
+    echo "python3: YOK"
+    return
+  fi
+  python3 - <<'PY' 2>&1
+import sys
+print("python3: %d.%d.%d" % sys.version_info[:3])
+try:
+    import gi
+    print("python3-gi: var (%s)" % getattr(gi, "__version__", "?"))
+except Exception as e:
+    print("python3-gi: YOK (%s)" % e)
+    gi = None
+if gi:
+    try:
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gtk
+        print("GTK: %d.%d.%d" % (Gtk.get_major_version(), Gtk.get_minor_version(), Gtk.get_micro_version()))
+    except Exception as e:
+        print("GTK 3: YOK (%s)" % e)
+    try:
+        gi.require_version("Gst", "1.0")
+        from gi.repository import Gst
+        Gst.init(None)
+        print("GStreamer: %s" % Gst.version_string())
+        for ad in ["appsrc", "h264parse", "avdec_h264", "vaapih264dec", "vah264dec", "openh264dec", "v4l2h264dec",
+                   "videoconvert", "xvimagesink", "glimagesink", "gtksink", "gtkglsink", "ximagesink",
+                   "audioconvert", "audioresample", "pulsesink", "alsasink"]:
+            print("  %-14s %s" % (ad, "var" if Gst.ElementFactory.find(ad) else "YOK"))
+    except Exception as e:
+        print("GStreamer (python): YOK (%s)" % e)
+try:
+    import tkinter
+    print("tkinter: var")
+except Exception:
+    print("tkinter: YOK")
+PY
+  echo "Ses araclari: pacat=$(command -v pacat >/dev/null && echo var || echo yok) aplay=$(command -v aplay >/dev/null && echo var || echo yok)"
+  echo "libavcodec: $(ldconfig -p 2>/dev/null | grep -c 'libavcodec.so') kayit"
+  echo "VA-API: $(ls /usr/lib/x86_64-linux-gnu/dri/ 2>/dev/null | grep -c '_drv_video.so') surucu"
+  if command -v lspci >/dev/null 2>&1; then
+    echo "Ekran karti: $(lspci 2>/dev/null | grep -iE 'vga|3d|display' | head -n 2 | tr '\n' ' ')"
+  fi
+  echo
 }
 
 # ---- Uygunluk denemesi (Asama 0) ----
 run_test() {
   local out="$STATE_DIR/deneme-$(date '+%Y%m%d-%H%M%S').txt"
   {
-    echo "=== EkranCast USB uygunluk denemesi ==="
+    echo "=== EkranCast Tahta uygunluk denemesi ==="
     date
     echo
     echo "-- Sistem"
@@ -304,6 +424,7 @@ run_test() {
     other="$(other_adb_users)"
     [ -n "$other" ] && echo "UYARI: CastSlate calisiyor; iki program ayni tableti ayni anda kullanamaz: $other"
     echo
+    probe_native
     echo "-- adb"
     if ensure_adb; then
       "$ADB" version | head -n 1
@@ -357,7 +478,7 @@ run_test() {
   } 2>&1 | tee "$out"
   echo
   echo "Bu rapor kaydedildi: $out"
-  if grep -q 'ACIK' "$out"; then
+  if [ "${EKRANCAST_DENEME_SAYFA:-1}" != "0" ] && grep -q 'ACIK' "$out"; then
     echo "Tarayicida acilan sayfada yayini baslatip Diger > Performans Olcumu ile 10 sn olcum yapin."
     open_url "$PAGE_URL"
   fi
@@ -367,5 +488,6 @@ case "${1:-}" in
   --arka) run_daemon ;;
   --deneme) run_test ;;
   --adb-indir) download_adb ;;
+  --ac) run_ac "${2:-}" ;;
   *) run_open ;;
 esac

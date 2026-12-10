@@ -10,7 +10,7 @@ if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$files = @('BENIOKU.txt', 'deneme.sh', 'kur.sh', 'kaldir.sh', 'ekrancast-usb.sh', 'ekrancast-kablosuz.py', 'baglan.html', 'qr.js', 'bt-usb-izni.sh', 'bekle.html', 'ekrancast.png')
+$files = @('BENIOKU.txt', 'deneme.sh', 'kur.sh', 'kaldir.sh', 'ekrancast-usb.sh', 'ekrancast-kablosuz.py', 'ekrancast-tahta.py', 'ekrancast_qr.py', 'baglan.html', 'qr.js', 'bt-usb-izni.sh', 'bekle.html', 'ekrancast.png')
 $zip = [System.IO.Compression.ZipFile]::Open($zipPath, 'Create')
 try {
   foreach ($f in $files) {
