@@ -1,4 +1,5 @@
-EkranCast USB – Tableti USB kabloyla tahtaya bağlama (Windows 10 / 11)
+EkranCast Tahta – Tableti tahtaya kabloyla ya da kablosuz bağlama (Windows 10 / 11)
+(Eski adı: EkranCast USB. Klasör ve program dosyası adı aynı kaldı; eski "EkranCast USB" kısayolu güncellemede silinir.)
 =======================================================================
 
 Ne işe yarar?
@@ -49,7 +50,7 @@ TEK ADRES: caqlayan.com.tr/baglan (EkranCast 1.0.31 ve sonrası)
 
 SAAT YANINDAKİ SİMGE
   Gri nokta: tablet bekleniyor.  Sarı nokta: sizin bir şey yapmanız gerekiyor (simgenin üzerine gelin).
-  Yeşil nokta: bağlı.  Çift tıklama: EkranCast sayfasını açar.
+  Yeşil nokta: bağlı.  Çift tıklama: kablo takılıysa görüntüyü, değilse karşılama penceresini açar.
   Menü: EkranCast'i aç, Uygunluk denemesi, Kayıt dosyasını aç, Tam ekran (kiosk), Windows açılınca
   başlat, Kaldır, Çıkış.
 
@@ -64,15 +65,23 @@ SORUN GİDERME
   - USB görüntüsü Chrome ya da Edge ister. Başka tarayıcıda sayfa Wi-Fi görüntüsüne döner.
 
 KALDIRMA
-  Simgenin menüsünden "Kaldır…" ya da Ayarlar > Uygulamalar > "EkranCast USB" > Kaldır.
+  Simgenin menüsünden "Kaldır…" ya da Ayarlar > Uygulamalar > "EkranCast Tahta" > Kaldır.
   Kısayollar, ayarlar, indirilen adb ve kayıtlar silinir; başka hiçbir şeye dokunulmaz.
   Program klasörünü isterseniz sonra elle silebilirsiniz.
 
+KARŞILAMA PENCERESİ
+- Kısayola dokununca (kablo takılı değilken) tam ekran karşılama penceresi açılır: solda hatırlanan tabletler
+  (BAĞLAN), sağda yeni tablet için karekod ve 8 haneli kod, üstte USB durumu.
+- Alttaki Ayarlar: görüntüyü tam ekran (kiosk) açma, Windows açılınca başlatma, programı kaldırma.
+- Alttaki Sorun giderme: uygunluk denemesini pencerede çalıştırır; sonucun fotoğrafını gönderebilirsiniz.
+- Görüntü Chrome'un (yoksa Edge'in) adres çubuğu olmayan uygulama penceresinde açılır.
+- "Küçült" ya da Esc pencereyi küçültür, "Kapat" kapatır; ikisinde de simge çalışmayı sürdürür.
+
 KABLOSUZ BAĞLANMA (kablo ve internet gerekmez)
 - Tablet ile tahta aynı Wi-Fi ağında olsun, tablette EkranCast açık kalsın.
-- Programı açın (kablo takılı değilken "Tablete bağlan" sayfası açılır; Windows'ta simge menüsü > Tablete kablosuz bağlan).
-- İlk kez: sayfadaki karekodu tablette Tahtaya bağlan ekranından okutun (okunmazsa 8 haneli kodu yazın; tablet tahtanın
-  adresini sorar, sayfada yazan adresle aynıysa İzin ver).
+- Programı açın (kablo takılı değilken karşılama penceresi açılır; ya da simge menüsü > Tablete kablosuz bağlan).
+- İlk kez: penceredeki karekodu tablette Tahtaya bağlan ekranından okutun (okunmazsa 8 haneli kodu yazın; tablet tahtanın
+  adresini sorar, pencerede yazan adresle aynıysa İzin ver).
 - Sonra: tablet ağda görününce Hatırlanan tabletler listesinde BAĞLAN düğmesi çıkar.
 - Hatırlanan tableti silmek yalnızca tabletten yapılır: Bağlı tahtalar > Bu tahtada hatırlanan tabletler > Sil.
-- Tablet bulunamazsa sayfadaki "Adresle bağlan" kutusuna tablette yazan adresi girin.
+- Tablet bulunamazsa penceredeki "Adresle bağlan" kutusuna tablette yazan adresi girin.

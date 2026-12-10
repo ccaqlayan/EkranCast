@@ -1,4 +1,4 @@
-// EkranCast USB (Windows tahta / bilgisayar)
+// EkranCast Tahta (Windows tahta / bilgisayar; eski adı EkranCast USB — klasör, exe ve kayıt adları değişmedi)
 // Tableti USB kabloyla bağlar: tabletteki EkranCast sunucusunu "adb forward" ile bu bilgisayarın
 // localhost:38080 adresine yönlendirir ve tarayıcıda açar. Görüntü, kalem ve dokunma kablodan gider.
 //
@@ -191,7 +191,7 @@ namespace EkranCastUsb
                 if (kip != "--arka")
                 {
                     MessageBox.Show("Beklenmeyen hata:\n\n" + e.Message + "\n\nAyrıntılar: " + Kayit.Dosya,
-                        "EkranCast USB", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        "EkranCast Tahta", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
                 return 1;
             }

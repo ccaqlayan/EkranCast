@@ -19,6 +19,41 @@ namespace EkranCastUsb
             if (!kosul) hata++;
         }
 
+        /// <summary>Karekod: qr.js vektörleriyle birebir (depoda app\src\test\resources\qr_vektorleri.txt).</summary>
+        static void KarekodSinamalari()
+        {
+            int surum;
+            bool[,] m = Karekod.Uret("ekrancast:tahta?k=12345678&m=192.168.1.50", -1, out surum);
+            Bekle(m.GetLength(0) == 17 + 4 * surum, "karekod boyutu");
+            string yol = null;
+            for (string d = AppDomain.CurrentDomain.BaseDirectory; d != null; d = Path.GetDirectoryName(d.TrimEnd('\\')))
+            {
+                string aday = Path.Combine(d, @"app\src\test\resources\qr_vektorleri.txt");
+                if (File.Exists(aday)) { yol = aday; break; }
+                if (Path.GetPathRoot(d) == d) break;
+            }
+            if (yol == null)
+            {
+                r.AppendLine("Bilgi: karekod vektör dosyası bulunamadı (yalnızca depoda); karşılaştırma atlandı.");
+                return;
+            }
+            int gecen = 0, toplam = 0;
+            string ilk = null;
+            foreach (string satir in File.ReadAllLines(yol, Encoding.UTF8))
+            {
+                if (satir.Trim().Length == 0) continue;
+                string[] p = satir.Split('\t');
+                string metin = Encoding.UTF8.GetString(Convert.FromBase64String(p[0]));
+                int maske = int.Parse(p[2]);
+                int v;
+                string bizim = Karekod.Metin(Karekod.Uret(metin, maske, out v));
+                toplam++;
+                if (bizim == p[3].Trim() && v.ToString() == p[1]) gecen++;
+                else if (ilk == null) ilk = metin + " maske " + maske;
+            }
+            Bekle(toplam > 0 && gecen == toplam, "karekod vektörleri qr.js ile birebir (" + gecen + "/" + toplam + ")" + (ilk != null ? " ilk hata: " + ilk : ""));
+        }
+
         static void KablosuzSinamalari()
         {
             // JSON
@@ -91,7 +126,7 @@ namespace EkranCastUsb
         {
             hata = 0;
             r = new StringBuilder();
-            r.AppendLine("EkranCast USB sınamaları, sürüm " + Surum.Metin);
+            r.AppendLine("EkranCast Tahta sınamaları, sürüm " + Surum.Metin);
 
             List<AdbCihaz> l = Adb.CihazlariAyristir("List of devices attached\r\nR52X2092QSN\tdevice\r\n\r\n");
             Bekle(l.Count == 1 && l[0].Seri == "R52X2092QSN" && l[0].Durum == "device", "adb devices: izinli tablet");
@@ -144,6 +179,7 @@ namespace EkranCastUsb
             Bekle(Assembly.GetExecutingAssembly().GetManifestResourceStream("ekrancast.png") != null, "gömülü simge resmi");
             Bekle(Sabitler.SayfaAdresi.StartsWith("http://localhost:38080/#tam=1"), "sayfa adresi");
             KablosuzSinamalari();
+            KarekodSinamalari();
 
             r.AppendLine();
             r.AppendLine("Bilgi: " + Deneme.WindowsSurumu());

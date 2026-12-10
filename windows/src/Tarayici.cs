@@ -81,7 +81,7 @@ namespace EkranCastUsb
                 {
                     string arg = kiosk
                         ? "--kiosk \"" + adres + "\"" + (edge ? " --edge-kiosk-type=fullscreen" : "")
-                        : "--new-window \"" + adres + "\"";
+                        : "--app=\"" + adres + "\""; // adres çubuğu olmayan uygulama penceresi
                     var psi = new ProcessStartInfo(yol, arg);
                     psi.UseShellExecute = false;
                     Process.Start(psi);
@@ -90,7 +90,9 @@ namespace EkranCastUsb
                 {
                     Process.Start(adres);
                 }
-                Kayit.Yaz("Tarayıcı açıldı: " + adres + (yol != null ? " (" + Path.GetFileName(yol) + ")" : " (varsayılan)"));
+                // Erişim anahtarı (#a=) kayıt dosyasına yazılmaz
+                string gorunen = System.Text.RegularExpressions.Regex.Replace(adres, "([#&]a=)[0-9a-fA-F]+", "$1…");
+                Kayit.Yaz("Tarayıcı açıldı: " + gorunen + (yol != null ? " (" + Path.GetFileName(yol) + ")" : " (varsayılan)"));
             }
             catch (Exception e)
             {

@@ -16,9 +16,9 @@ $ver = $m.Groups[1].Value
 $fileVer = "$ver.0"
 $surumCs = @"
 using System.Reflection;
-[assembly: AssemblyTitle("EkranCast USB")]
-[assembly: AssemblyDescription("Tableti USB kabloyla tahtaya baglar")]
-[assembly: AssemblyProduct("EkranCast USB")]
+[assembly: AssemblyTitle("EkranCast Tahta")]
+[assembly: AssemblyDescription("Tableti kabloyla ya da kablosuz tahtaya baglar")]
+[assembly: AssemblyProduct("EkranCast Tahta")]
 [assembly: AssemblyCompany("EkranCast")]
 [assembly: AssemblyCopyright("EkranCast")]
 [assembly: AssemblyVersion("$fileVer")]

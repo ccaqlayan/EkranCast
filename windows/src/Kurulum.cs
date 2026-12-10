@@ -23,7 +23,9 @@ namespace EkranCastUsb
         const string KlasorAdi = "EkranCastUSB";
         const string EskiRunAnahtari = @"Software\Microsoft\Windows\CurrentVersion\Run"; // eski deneme kurulumu temizliği
         const string KaldirAnahtari = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\EkranCastUSB";
-        const string KisayolAdi = "EkranCast USB.lnk";
+        const string KisayolAdi = "EkranCast Tahta.lnk";
+        // 1.0.42 ve öncesinin kısayol adı: güncellemede ve kaldırmada silinir (iki kısayol görünmesin).
+        const string EskiKisayolAdi = "EkranCast USB.lnk";
 
         public static string VeriKlasoru
         {
@@ -85,17 +87,39 @@ namespace EkranCastUsb
             get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), KisayolAdi); }
         }
 
+        static string[] EskiKisayollar
+        {
+            get
+            {
+                return new[]
+                {
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), EskiKisayolAdi),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), EskiKisayolAdi),
+                    Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Startup), EskiKisayolAdi),
+                };
+            }
+        }
+
+        static void EskiKisayollariSil()
+        {
+            foreach (string lnk in EskiKisayollar)
+            {
+                try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
+            }
+        }
+
         /// <summary>Windows açılınca başlat: Başlangıç klasöründeki kısayol (Görev Yöneticisi > Başlangıç'ta da görünür).</summary>
         public static bool OtomatikBaslat
         {
-            get { return File.Exists(BaslangicKisayolu); }
+            get { return File.Exists(BaslangicKisayolu) || File.Exists(EskiKisayollar[2]); }
             set
             {
-                if (value) KisayolOlustur(BaslangicKisayolu, BuExe, "--arka", "EkranCast USB (arka planda)");
+                if (value) KisayolOlustur(BaslangicKisayolu, BuExe, "--arka", "EkranCast Tahta (arka planda)");
                 else
                 {
                     try { File.Delete(BaslangicKisayolu); } catch { }
                 }
+                try { if (File.Exists(EskiKisayollar[2])) File.Delete(EskiKisayollar[2]); } catch { }
             }
         }
 
@@ -126,11 +150,11 @@ namespace EkranCastUsb
         /// <summary>Program kurulu yolundan başka bir yerden açıldı ya da hiç kurulmadı.</summary>
         public static void Baslat()
         {
-            string baslik = "EkranCast USB " + Surum.Metin;
+            string baslik = "EkranCast Tahta " + Surum.Metin;
             if (Kurulu)
             {
                 int s = Pencere.Sor(baslik,
-                    "EkranCast USB bu bilgisayarda başka bir klasörde kurulu:\n" + KuruluExe + "\n\n" +
+                    "EkranCast Tahta bu bilgisayarda başka bir klasörde kurulu:\n" + KuruluExe + "\n\n" +
                     "Bu kopyayı (" + BuExe + ") kullanmak ister misiniz? Kısayollar bu kopyaya yönlendirilir.",
                     "Bu kopyayı kullan", "Kurulu olanı aç", "Vazgeç");
                 if (s == 0)
@@ -169,7 +193,7 @@ namespace EkranCastUsb
         {
             string uyari = YerUyarisi();
             if (uyari == null) return true;
-            MessageBox.Show(uyari, "EkranCast USB", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            MessageBox.Show(uyari, "EkranCast Tahta", MessageBoxButtons.OK, MessageBoxIcon.Information);
             return false;
         }
 
@@ -183,7 +207,7 @@ namespace EkranCastUsb
             catch (Exception e)
             {
                 Kayit.Yaz("Kurulum başarısız: " + e);
-                MessageBox.Show("Kurulum yapılamadı:\n\n" + e.Message, "EkranCast USB", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Kurulum yapılamadı:\n\n" + e.Message, "EkranCast Tahta", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
             Program.TepsiCalistir(true, true);
@@ -200,13 +224,14 @@ namespace EkranCastUsb
             }
             EskiDenemeKaydiniTemizle();
 
-            KisayolOlustur(BaslatMenusuKisayolu, exe, "", "Tableti USB kabloyla tahtaya bağlar");
-            KisayolOlustur(MasaustuKisayolu, exe, "", "Tableti USB kabloyla tahtaya bağlar");
+            EskiKisayollariSil();
+            KisayolOlustur(BaslatMenusuKisayolu, exe, "", "Tableti kabloyla ya da kablosuz tahtaya bağlar");
+            KisayolOlustur(MasaustuKisayolu, exe, "", "Tableti kabloyla ya da kablosuz tahtaya bağlar");
             OtomatikBaslat = true;
 
             using (RegistryKey k = Registry.CurrentUser.CreateSubKey(KaldirAnahtari))
             {
-                k.SetValue("DisplayName", "EkranCast USB");
+                k.SetValue("DisplayName", "EkranCast Tahta");
                 k.SetValue("DisplayVersion", Surum.Metin);
                 k.SetValue("Publisher", "EkranCast");
                 k.SetValue("DisplayIcon", exe + ",0");
@@ -288,9 +313,9 @@ namespace EkranCastUsb
 
         public static void Kaldir(bool sessiz)
         {
-            if (!sessiz && MessageBox.Show("EkranCast USB bu bilgisayardan kaldırılsın mı?\n\n" +
+            if (!sessiz && MessageBox.Show("EkranCast Tahta bu bilgisayardan kaldırılsın mı?\n\n" +
                     "Kısayollar, ayarlar, indirilen adb ve kayıtlar silinir. Tablet uygulamasına ve başka hiçbir şeye dokunulmaz.",
-                    "EkranCast USB", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+                    "EkranCast Tahta", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
             {
                 return;
             }
@@ -303,6 +328,7 @@ namespace EkranCastUsb
             {
                 try { if (File.Exists(lnk)) File.Delete(lnk); } catch { }
             }
+            EskiKisayollariSil();
             try
             {
                 Registry.CurrentUser.DeleteSubKeyTree(KaldirAnahtari, false);
@@ -328,8 +354,8 @@ namespace EkranCastUsb
 
             if (!sessiz)
             {
-                MessageBox.Show("EkranCast USB kaldırıldı.\n\nProgram dosyası isterseniz elle silinebilir:\n" + exe,
-                    "EkranCast USB", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show("EkranCast Tahta kaldırıldı.\n\nProgram dosyası isterseniz elle silinebilir:\n" + exe,
+                    "EkranCast Tahta", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
         }
     }

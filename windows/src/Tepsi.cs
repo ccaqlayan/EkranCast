@@ -36,6 +36,7 @@ namespace EkranCastUsb
         Durum gosterilenDurum = (Durum)(-1);
         string gosterilenAciklama;
         Icon gecerliSimge;
+        Karsilama karsilama;
         IntPtr gecerliTutamac = IntPtr.Zero;
         DateTime sonBalon = DateTime.MinValue;
 
@@ -52,10 +53,10 @@ namespace EkranCastUsb
             menu.Items.Add(durumOgesi);
             menu.Items.Add(new ToolStripSeparator());
 
-            var acOgesi = new ToolStripMenuItem("EkranCast'i aç", null, delegate { SayfaAc(); });
+            var acOgesi = new ToolStripMenuItem("EkranCast Tahta'yı aç", null, delegate { SayfaAc(); });
             acOgesi.Font = new Font(acOgesi.Font, FontStyle.Bold);
             menu.Items.Add(acOgesi);
-            menu.Items.Add(new ToolStripMenuItem("Tablete kablosuz bağlan", null, delegate { KablosuzSayfaAc(); }));
+            menu.Items.Add(new ToolStripMenuItem("Tablete kablosuz bağlan", null, delegate { KarsilamaAc(); }));
             surucuOgesi = new ToolStripMenuItem("USB sürücüsü sayfasını aç", null, delegate { SurucuSayfasiniAc(); });
             surucuOgesi.Visible = false;
             menu.Items.Add(surucuOgesi);
@@ -88,7 +89,7 @@ namespace EkranCastUsb
 
             simge = new NotifyIcon();
             simge.ContextMenuStrip = menu;
-            simge.Text = "EkranCast USB";
+            simge.Text = "EkranCast Tahta";
             simge.MouseUp += delegate(object s, MouseEventArgs e)
             {
                 if (e.Button == MouseButtons.Left) MenuyuGoster();
@@ -153,7 +154,7 @@ namespace EkranCastUsb
             if ((DateTime.Now - sonBalon).TotalSeconds >= 3 && bildirimler.TryDequeue(out metin))
             {
                 sonBalon = DateTime.Now;
-                simge.ShowBalloonTip(6000, "EkranCast USB", metin, ToolTipIcon.Info);
+                simge.ShowBalloonTip(6000, "EkranCast Tahta", metin, ToolTipIcon.Info);
             }
             kablosuz.UsbBagli = izleyici.Bagli;
             SimgeyiGuncelle();
@@ -169,7 +170,7 @@ namespace EkranCastUsb
 
             durumOgesi.Text = a;
             surucuOgesi.Visible = d == Durum.SurucuGerekli;
-            string ipucu = "EkranCast USB\n" + a;
+            string ipucu = "EkranCast Tahta\n" + a;
             simge.Text = ipucu.Length > 63 ? ipucu.Substring(0, 62) + "…" : ipucu;
 
             Icon eski = gecerliSimge;
@@ -245,10 +246,30 @@ namespace EkranCastUsb
         void SayfaAc()
         {
             if (izleyici.Bagli) Tarayici.SayfayiAc();
-            else KablosuzSayfaAc();
+            else KarsilamaAc();
         }
 
-        /// <summary>Tablete bağlan sayfası: hatırlanan tabletler, karekod; kablo takılınca USB'ye geçer.</summary>
+        /// <summary>Tam ekran karşılama penceresi (hatırlanan tabletler, karekod). Açılamazsa tarayıcıdaki bağlan sayfası.</summary>
+        void KarsilamaAc()
+        {
+            try
+            {
+                if (karsilama == null || karsilama.IsDisposed)
+                {
+                    karsilama = new Karsilama(kablosuz, delegate { return izleyici.Durum; }, delegate { return izleyici.Aciklama; });
+                    karsilama.Show();
+                    Kayit.Yaz("Karşılama penceresi açıldı");
+                }
+                karsilama.OneGetir();
+            }
+            catch (Exception e)
+            {
+                Kayit.Yaz("Karşılama penceresi açılamadı: " + e);
+                KablosuzSayfaAc();
+            }
+        }
+
+        /// <summary>Yedek: tarayıcıdaki "Tablete bağlan" sayfası (hatırlanan tabletler, karekod).</summary>
         void KablosuzSayfaAc()
         {
             if (yerelSunucu.Calisiyor) Tarayici.Ac(YerelSunucu.Adres);
@@ -276,7 +297,7 @@ namespace EkranCastUsb
             }
             catch (Exception e)
             {
-                MessageBox.Show(e.Message, "EkranCast USB");
+                MessageBox.Show(e.Message, "EkranCast Tahta");
             }
         }
 
@@ -308,7 +329,7 @@ namespace EkranCastUsb
             }
             catch (Exception e)
             {
-                MessageBox.Show(e.Message, "EkranCast USB");
+                MessageBox.Show(e.Message, "EkranCast Tahta");
             }
         }
 
@@ -318,6 +339,7 @@ namespace EkranCastUsb
             kapandi = true;
             zamanlayici.Stop();
             simge.Visible = false;
+            if (karsilama != null && !karsilama.IsDisposed) karsilama.Close();
             izleyici.Durdur();
             yerelSunucu.Durdur();
             kablosuz.Durdur();

@@ -20,7 +20,7 @@ namespace EkranCastUsb
             string yol = null;
             using (var f = new Form())
             {
-                f.Text = "EkranCast USB – Uygunluk denemesi";
+                f.Text = "EkranCast Tahta – Uygunluk denemesi";
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.MaximizeBox = false;
                 f.MinimizeBox = false;
@@ -54,14 +54,14 @@ namespace EkranCastUsb
                 f.ShowDialog();
             }
             if (yol != null) Process.Start("notepad.exe", "\"" + yol + "\"");
-            else MessageBox.Show("Deneme tamamlanamadı. Ayrıntılar: " + Kayit.Dosya, "EkranCast USB");
+            else MessageBox.Show("Deneme tamamlanamadı. Ayrıntılar: " + Kayit.Dosya, "EkranCast Tahta");
         }
 
         /// <summary>Raporu yazar ve dosya yolunu döndürür. Tünel açıksa ve açık sayfa yoksa sayfayı da açar.</summary>
         public static string Calistir(bool simgeCalisiyor)
         {
             var r = new StringBuilder();
-            r.AppendLine("=== EkranCast USB uygunluk denemesi (Windows) ===");
+            r.AppendLine("=== EkranCast Tahta uygunluk denemesi (Windows) ===");
             r.AppendLine(DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "   Program sürümü: " + Surum.Metin);
             r.AppendLine();
 
