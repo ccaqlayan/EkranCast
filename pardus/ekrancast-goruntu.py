@@ -46,7 +46,8 @@ CIKIS_DESTEKLENMIYOR = 4
 # Yazilim cozucu once (tahtalardaki donanim cozuculeri bozuk olabiliyor; 1.0.41'deki ders). openh264dec yok:
 # tablet High profil gonderir, openh264 yalnizca Constrained Baseline cozer.
 COZUCULER = ["avdec_h264", "vah264dec", "vaapih264dec"]
-X11_CIKISLARI = ["xvimagesink", "glimagesink", "ximagesink"]
+# ximagesink yok: olceklemez (goruntu kosede kucuk kalir); sonraki secenek gtksink olcekler.
+X11_CIKISLARI = ["xvimagesink", "glimagesink"]
 
 _kayit_kilidi = threading.Lock()
 

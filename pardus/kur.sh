@@ -10,6 +10,12 @@ AUTOSTART="$HOME/.config/autostart"
 
 echo "EkranCast Tahta kuruluyor: $DEST"
 mkdir -p "$DEST" "$APPS" "$AUTOSTART"
+# Eski surumun calisan izleyicisi, yardimcisi ve penceresi once kapanir: calisan betigin ustune yazmak onu bozabilir
+pkill -f "ekrancast-usb.sh --arka" 2>/dev/null || true
+pkill -f "ekrancast-kablosuz.py" 2>/dev/null || true
+pkill -f "ekrancast-tahta.py" 2>/dev/null || true
+pkill -f "ekrancast-goruntu.py" 2>/dev/null || true
+
 for f in ekrancast-usb.sh ekrancast-kablosuz.py ekrancast-tahta.py ekrancast-goruntu.py ekrancast_qr.py baglan.html qr.js deneme.sh bekle.html ekrancast.png kaldir.sh bt-usb-izni.sh BENIOKU.txt; do
   if [ -f "$SRC/$f" ]; then cp -f "$SRC/$f" "$DEST/"; fi
 done
@@ -69,12 +75,6 @@ if [ -d "$DESKTOP_DIR" ]; then
   chmod +x "$DESKTOP_DIR/EkranCast Tahta.desktop"
   gio set "$DESKTOP_DIR/EkranCast Tahta.desktop" metadata::trusted true 2>/dev/null || true
 fi
-
-# Eski surumun calisan izleyicisi, yardimcisi ve penceresi kapanir (yenileri asagida / acilinca baslar)
-pkill -f "ekrancast-usb.sh --arka" 2>/dev/null || true
-pkill -f "ekrancast-kablosuz.py" 2>/dev/null || true
-pkill -f "ekrancast-tahta.py" 2>/dev/null || true
-pkill -f "ekrancast-goruntu.py" 2>/dev/null || true
 
 # Izleyiciyi simdi baslat
 nohup "$DEST/ekrancast-usb.sh" --arka >/dev/null 2>&1 &
