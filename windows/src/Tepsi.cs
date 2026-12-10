@@ -25,6 +25,7 @@ namespace EkranCastUsb
         readonly ContextMenuStrip menu;
         readonly ToolStripMenuItem durumOgesi;
         readonly ToolStripMenuItem kioskOgesi;
+        readonly ToolStripMenuItem chromeOgesi;
         readonly ToolStripMenuItem otomatikOgesi;
         readonly ToolStripMenuItem surucuOgesi;
         readonly System.Windows.Forms.Timer zamanlayici;
@@ -71,6 +72,13 @@ namespace EkranCastUsb
             });
             kioskOgesi.Checked = Ayarlar.Kiosk;
             menu.Items.Add(kioskOgesi);
+            chromeOgesi = new ToolStripMenuItem("Görüntüyü Chrome'da aç (yedek yol)", null, delegate
+            {
+                Ayarlar.ChromeGoruntuleyici = !Ayarlar.ChromeGoruntuleyici;
+                chromeOgesi.Checked = Ayarlar.ChromeGoruntuleyici;
+            });
+            chromeOgesi.Checked = Ayarlar.ChromeGoruntuleyici;
+            menu.Items.Add(chromeOgesi);
             otomatikOgesi = new ToolStripMenuItem("Windows açılınca başlat", null, delegate
             {
                 Kurulum.OtomatikBaslat = !Kurulum.OtomatikBaslat;
@@ -106,6 +114,7 @@ namespace EkranCastUsb
             dinleyici.Start();
 
             izleyici.Bildirim += delegate(string metin) { bildirimler.Enqueue(metin); };
+            Acici.Bildirim = delegate(string metin) { bildirimler.Enqueue(metin); };
             izleyici.Baslat();
 
             zamanlayici = new System.Windows.Forms.Timer();
@@ -157,6 +166,7 @@ namespace EkranCastUsb
                 simge.ShowBalloonTip(6000, "EkranCast Tahta", metin, ToolTipIcon.Info);
             }
             kablosuz.UsbBagli = izleyici.Bagli;
+            if (chromeOgesi.Checked != Ayarlar.ChromeGoruntuleyici) chromeOgesi.Checked = Ayarlar.ChromeGoruntuleyici;
             SimgeyiGuncelle();
         }
 
@@ -245,7 +255,8 @@ namespace EkranCastUsb
 
         void SayfaAc()
         {
-            if (izleyici.Bagli) Tarayici.SayfayiAc();
+            // Kablo bağlıysa görüntü; görüntüleyici zaten açıksa karşılama (ayarlar, Chrome'da aç…)
+            if (izleyici.Bagli && !Acici.GoruntuleyiciAcik) Acici.Goruntule(Sabitler.SayfaAdresi);
             else KarsilamaAc();
         }
 
@@ -340,6 +351,7 @@ namespace EkranCastUsb
             zamanlayici.Stop();
             simge.Visible = false;
             if (karsilama != null && !karsilama.IsDisposed) karsilama.Close();
+            Acici.HepsiniKapat();
             izleyici.Durdur();
             yerelSunucu.Durdur();
             kablosuz.Durdur();

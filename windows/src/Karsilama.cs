@@ -258,7 +258,14 @@ namespace EkranCastUsb
 
         void Goruntu(string adres)
         {
-            Tarayici.Ac(adres);
+            Acici.Goruntule(adres);
+            Sonra(1200, Kucult);
+        }
+
+        /// <summary>Yedek yol: görüntüyü Chrome'da aç.</summary>
+        void GoruntuChrome(string adres)
+        {
+            Acici.ChromedaAc(adres);
             Sonra(1200, Kucult);
         }
 
@@ -267,6 +274,7 @@ namespace EkranCastUsb
             if (kimlik == "kucult") Kucult();
             else if (kimlik == "kapat") Close();
             else if (kimlik == "usbac") Goruntu(Sabitler.SayfaAdresi);
+            else if (kimlik == "usbchrome") GoruntuChrome(Sabitler.SayfaAdresi);
             else if (kimlik == "yenikod")
             {
                 sonKodIstegi = DateTime.UtcNow;
@@ -277,11 +285,12 @@ namespace EkranCastUsb
             else if (kimlik == "adresle") Adresle();
             else if (kimlik == "ayarlar") Ayarlar();
             else if (kimlik == "sorun") SorunGiderme();
-            else if (kimlik.StartsWith("baglan:")) Baglan(kimlik.Substring(7));
+            else if (kimlik.StartsWith("baglan:")) Baglan(kimlik.Substring(7), false);
+            else if (kimlik.StartsWith("chrome:")) Baglan(kimlik.Substring(7), true);
             Invalidate();
         }
 
-        void Baglan(string k)
+        void Baglan(string k, bool chrome)
         {
             if (bekleyen != null) return;
             bekleyen = k;
@@ -305,7 +314,8 @@ namespace EkranCastUsb
                         if (n != null && n.ContainsKey("tamam") && Equals(n["tamam"], true) && Metin(n, "adres") != null)
                         {
                             mesaj = "";
-                            Goruntu(Metin(n, "adres"));
+                            if (chrome) GoruntuChrome(Metin(n, "adres"));
+                            else Goruntu(Metin(n, "adres"));
                         }
                         else
                         {
@@ -513,6 +523,9 @@ namespace EkranCastUsb
                 Kutu(g, serit, P(18), Color.FromArgb(15, 42, 29), Color.FromArgb(22, 101, 52));
                 int gw = DugmeGenisligi(g, "GÖRÜNTÜYÜ AÇ");
                 Dugme(g, new Rectangle(serit.Right - P(20) - gw, serit.Y + (serit.Height - btnH) / 2, gw, btnH), "GÖRÜNTÜYÜ AÇ", false, "usbac", true);
+                int cw = DugmeGenisligi(g, "Chrome'da aç");
+                Dugme(g, new Rectangle(serit.Right - P(32) - gw - cw, serit.Y + (serit.Height - btnH) / 2, cw, btnH), "Chrome'da aç", true, "usbchrome", true);
+                gw += cw + P(12);
                 TextRenderer.DrawText(g, "Tablet kabloyla bağlı. Görüntü kablodan gelir; Wi-Fi gerekmez.", fMetin,
                     new Rectangle(serit.X + P(24), serit.Y, serit.Width - gw - P(60), serit.Height), Yazi,
                     TextFormatFlags.NoPrefix | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
@@ -590,6 +603,10 @@ namespace EkranCastUsb
                     string bm = bek ? "Bağlanıyor…" : "BAĞLAN";
                     bw = DugmeGenisligi(g, "Bağlanıyor…");
                     Dugme(g, new Rectangle(r.Right - P(18) - bw, r.Y + (satirH - P(60)) / 2, bw, P(60)), bm, false, "baglan:" + kisa, !bek && bekleyen == null);
+                    // Yedek yol: aynı tableti Chrome'da aç
+                    int cbw = DugmeGenisligi(g, "Chrome'da");
+                    Dugme(g, new Rectangle(r.Right - P(30) - bw - cbw, r.Y + (satirH - P(60)) / 2, cbw, P(60)), "Chrome'da", true, "chrome:" + kisa, !bek && bekleyen == null);
+                    bw += cbw + P(12);
                 }
                 int tx = r.X + P(50), tw = r.Width - P(50) - bw - P(36);
                 string alt = acik ? "Hazır · " + (Metin(t, "ip") ?? "") : "Çevrimdışı (tablette EkranCast kapalı ya da başka ağda)";
@@ -756,7 +773,7 @@ namespace EkranCastUsb
 
         void Ayarlar()
         {
-            using (Form f = Iletisim("Ayarlar", P(860), P(420)))
+            using (Form f = Iletisim("Ayarlar", P(860), P(500)))
             {
                 var duzen = new FlowLayoutPanel();
                 duzen.FlowDirection = FlowDirection.TopDown;
@@ -773,6 +790,14 @@ namespace EkranCastUsb
                 kiosk.CheckedChanged += delegate { EkranCastUsb.Ayarlar.Kiosk = kiosk.Checked; };
                 duzen.Controls.Add(kiosk);
 
+                var chrome = new CheckBox();
+                chrome.Text = "Görüntüyü Chrome'da aç (yedek yol; hızlı görüntüleyici sorun çıkarırsa)";
+                chrome.AutoSize = true;
+                chrome.Checked = EkranCastUsb.Ayarlar.ChromeGoruntuleyici;
+                chrome.Margin = new Padding(0, 0, 0, P(18));
+                chrome.CheckedChanged += delegate { EkranCastUsb.Ayarlar.ChromeGoruntuleyici = chrome.Checked; };
+                duzen.Controls.Add(chrome);
+
                 if (Kurulum.KurulumdanCalisiyor)
                 {
                     var oto = new CheckBox();
@@ -785,7 +810,7 @@ namespace EkranCastUsb
                 }
 
                 var not = new Label();
-                not.Text = "Tablet kabloyla takılınca görüntü kendiliğinden açılır. Görüntü Chrome'un adres çubuğu olmayan penceresinde açılır.";
+                not.Text = "Tablet kabloyla takılınca görüntü kendiliğinden açılır. Görüntü EkranCast'in kendi hızlı görüntüleyicisinde açılır; açılamazsa kendiliğinden Chrome'a geçilir. Tablet kartlarındaki \"Chrome'da\" düğmesi her zaman Chrome'u açar.";
                 not.AutoSize = true;
                 not.MaximumSize = new Size(P(790), 0);
                 not.ForeColor = Soluk;

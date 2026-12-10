@@ -74,7 +74,11 @@ KARŞILAMA PENCERESİ
   (BAĞLAN), sağda yeni tablet için karekod ve 8 haneli kod, üstte USB durumu.
 - Alttaki Ayarlar: görüntüyü tam ekran (kiosk) açma, Windows açılınca başlatma, programı kaldırma.
 - Alttaki Sorun giderme: uygunluk denemesini pencerede çalıştırır; sonucun fotoğrafını gönderebilirsiniz.
-- Görüntü Chrome'un (yoksa Edge'in) adres çubuğu olmayan uygulama penceresinde açılır.
+- Görüntü EkranCast'in kendi hızlı görüntüleyicisinde açılır (Windows'un H.264 çözücüsü; Chrome gerekmez).
+  Üstteki şeritte "Chrome'da aç", "Ölçüm" (F2), "Küçült" ve "Kapat" vardır; Esc kapatır.
+- Yedek yol: tablet kartlarındaki "Chrome'da" ve USB şeridindeki "Chrome'da aç" düğmeleri görüntüyü Chrome'da açar.
+  Hızlı görüntüleyici açılamazsa görüntü kendiliğinden Chrome'da açılır. Her zaman Chrome isterseniz:
+  Ayarlar > "Görüntüyü Chrome'da aç" (ya da simge menüsünde aynı seçenek).
 - "Küçült" ya da Esc pencereyi küçültür, "Kapat" kapatır; ikisinde de simge çalışmayı sürdürür.
 
 KABLOSUZ BAĞLANMA (kablo ve internet gerekmez)

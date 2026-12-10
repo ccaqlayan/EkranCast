@@ -77,6 +77,8 @@ $w.Close()
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (-not (Test-Path $csc)) { $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe' }
 if (-not (Test-Path $csc)) { throw '.NET Framework 4 derleyicisi (csc.exe) bulunamadi' }
+$wpf = Join-Path (Split-Path -Parent $csc) 'WPF'
+if (-not (Test-Path (Join-Path $wpf 'PresentationCore.dll'))) { throw 'WPF kutuphaneleri bulunamadi: ' + $wpf }
 $exe = Join-Path $outDir 'EkranCastUSB.exe'
 $kaynaklar = @(Get-ChildItem (Join-Path $win 'src') -Filter *.cs | ForEach-Object { $_.FullName }) + $surumYol
 $csArgs = @(
@@ -89,7 +91,8 @@ $csArgs = @(
   "/resource:$(Join-Path $root 'pardus\qr.js'),qr.js",
   "/resource:$pngYol,ekrancast.png",
   '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll',
-  '/r:System.Management.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
+  '/r:System.Management.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll',
+  '/unsafe', '/r:System.Xaml.dll', "/r:$wpf\PresentationCore.dll", "/r:$wpf\PresentationFramework.dll", "/r:$wpf\WindowsBase.dll"
 ) + $kaynaklar
 & $csc @csArgs
 if ($LASTEXITCODE -ne 0) { throw "Derleme basarisiz (kod $LASTEXITCODE)" }

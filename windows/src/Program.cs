@@ -9,6 +9,7 @@
 //   --deneme       Uygunluk denemesi: rapor yazar ve Not Defteri'nde açar.
 //   --kur          Sessiz kurulum (soru sormaz).
 //   --kaldir [--sessiz]  Programı kaldırır (--sessiz: soru ve mesaj göstermez).
+//   --goruntule ADRES  Hızlı görüntüleyici (simge açar; hata koduyla kapanırsa simge Chrome'u açar).
 //   --sinama DOSYA İç sınamalar (geliştirme için).
 //
 // Windows'un kendi C# 5 derleyicisiyle derlenir (windows\derle.ps1): $"..", ?. ve => gövdeli üye kullanılmaz.
@@ -82,6 +83,13 @@ namespace EkranCastUsb
         {
             get { return Oku("Kiosk") == 1; }
             set { Yaz("Kiosk", value ? 1 : 0); }
+        }
+
+        /// <summary>Görüntü Chrome'da mı açılsın? (varsayılan: hayır, hızlı görüntüleyici; yedek yol Chrome)</summary>
+        public static bool ChromeGoruntuleyici
+        {
+            get { return Oku("Goruntuleyici") == 1; }
+            set { Yaz("Goruntuleyici", value ? 1 : 0); }
         }
 
         static int Oku(string ad)
@@ -171,6 +179,8 @@ namespace EkranCastUsb
                     case "--kaldir":
                         Kurulum.Kaldir(args.Length > 1 && args[1].ToLowerInvariant() == "--sessiz");
                         return 0;
+                    case "--goruntule":
+                        return Goruntuleyici.Calistir(args.Length > 1 ? args[1] : null);
                     case "--deneme":
                         Deneme.CalistirVeGoster();
                         return 0;

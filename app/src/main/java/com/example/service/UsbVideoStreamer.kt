@@ -30,6 +30,10 @@ import org.webrtc.VideoFrameDrawer
 interface UsbVideoClient {
   fun offerPacket(packet: ByteArray, key: Boolean): Boolean
   fun offerConfig(configJson: String)
+
+  /** Kablo yerine Wi-Fi'den bagli (EkranCast Tahta hizli goruntuleyicisi): bit hizina Wi-Fi tavani uygulanir. */
+  val wifi: Boolean
+    get() = false
 }
 
 /** USB goruntu istemcileri ile (yayin surerken var olan) kodlayici arasindaki baglanti noktasi. */
@@ -69,6 +73,8 @@ object UsbVideoHub {
   }
 
   internal fun hasClients(): Boolean = clients.isNotEmpty()
+
+  internal fun hasWifiClients(): Boolean = clients.any { it.wifi }
 
   internal fun snapshot(): List<UsbVideoClient> = clients
 }
@@ -117,14 +123,21 @@ internal fun avcCodecStringFromAnnexB(data: ByteArray): String {
   return "avc1.42C028"
 }
 
-/** USB icin bit hizi: kablo genis oldugundan WebRTC'dekinden yuksek; tahta islemcisini zorlamasin diye sinirli. */
-internal fun usbBitrateBps(config: StreamQualityConfig): Int {
+/**
+ * USB icin bit hizi: kablo genis oldugundan WebRTC'dekinden yuksek; tahta islemcisini zorlamasin diye sinirli.
+ * Ayni kanal Wi-Fi'den (hizli goruntuleyici) kullanildiginda [WIFI_MAX_BITRATE_BPS] tavani uygulanir: Wi-Fi'de
+ * yeniden gonderimler gecikme biriktirmesin.
+ */
+internal fun usbBitrateBps(config: StreamQualityConfig, wifi: Boolean = false): Int {
   val c = config.sanitized()
   val q = c.qualityPercent / 100.0
   val scale = c.resolutionScalePercent / 100.0
   val fpsFactor = (c.fps / 30.0).coerceIn(0.45, 1.6)
-  return (16_000_000.0 * q * q * (0.45 + 0.55 * scale) * fpsFactor).toInt().coerceIn(2_000_000, 24_000_000)
+  val bps = (16_000_000.0 * q * q * (0.45 + 0.55 * scale) * fpsFactor).toInt().coerceIn(2_000_000, 24_000_000)
+  return if (wifi) bps.coerceAtMost(WIFI_MAX_BITRATE_BPS) else bps
 }
+
+internal const val WIFI_MAX_BITRATE_BPS = 8_000_000
 
 /**
  * Ekran karelerini donanim H.264 kodlayicisiyla sikistirip USB istemcilerine dagitir. Kareler mevcut yakalama
@@ -155,6 +168,9 @@ class UsbVideoStreamer(
   private var bitrateBps = 8_000_000
 
   @Volatile
+  private var quality: StreamQualityConfig? = null
+
+  @Volatile
   private var fps = 30
 
   @Volatile
@@ -172,8 +188,17 @@ class UsbVideoStreamer(
 
   fun updateQuality(config: StreamQualityConfig) {
     val c = config.sanitized()
-    bitrateBps = usbBitrateBps(c)
+    quality = c
     fps = c.fps
+    applyBitrate()
+  }
+
+  /** Bit hizini ayara ve istemcilerin baglanti yoluna (kablo / Wi-Fi) gore yeniden hesaplar. */
+  private fun applyBitrate() {
+    val c = quality ?: return
+    val next = usbBitrateBps(c, UsbVideoHub.hasWifiClients())
+    if (next == bitrateBps && codec != null) return
+    bitrateBps = next
     handler.post {
       val mc = codec ?: return@post
       runCatching {
@@ -219,11 +244,13 @@ class UsbVideoStreamer(
   }
 
   fun onClientAdded(c: UsbVideoClient) {
+    applyBitrate()
     handler.post { configJson?.let { c.offerConfig(it) } }
     requestKeyframe()
   }
 
   fun onClientsChanged() {
+    applyBitrate()
     handler.post { if (!UsbVideoHub.hasClients()) releaseCodec() }
     if (UsbVideoHub.hasClients()) requestKeyframe()
   }

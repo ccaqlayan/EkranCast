@@ -176,7 +176,7 @@ namespace EkranCastUsb
                                 Kayit.Yaz("Bağlandı: " + c.Seri + " -> tablet portu " + port);
                                 DurumAyarla(Durum.Bagli, "Bağlı – tablet USB kabloyla bağlı");
                                 Bildir("bagli", "Tablet USB kabloyla bağlandı.");
-                                // Açık bir EkranCast sayfası yoksa tarayıcıyı aç (açık sekme kendiliğinden yeniden bağlanır).
+                                // Açık bir EkranCast sayfası/görüntüleyici yoksa aç (açık olan kendiliğinden yeniden bağlanır).
                                 // Açık bekleme sayfası 1,5 sn'de bir yokluyor; geçip bağlanması birkaç saniye sürebilir.
                                 bool sayfaVar = false;
                                 for (int i = 0; i < 10 && !sayfaVar; i++)
@@ -184,7 +184,7 @@ namespace EkranCastUsb
                                     if (Bekle(1000)) return;
                                     sayfaVar = Saglik.UsbIzleyiciSayisi(Saglik.Getir(2000)) > 0;
                                 }
-                                if (!sayfaVar) Tarayici.SayfayiAc();
+                                if (!sayfaVar && !Acici.GoruntuleyiciAcik) Acici.Goruntule(Sabitler.SayfaAdresi);
                             }
                             else if (acilanSeri != c.Seri)
                             {

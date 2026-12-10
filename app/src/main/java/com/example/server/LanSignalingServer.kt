@@ -621,7 +621,7 @@ class LanSignalingServer(
           }
           AppLog.i("usbgoruntu", "goruntu baglantisi acildi ($address)")
           val out = Channel<Frame>(capacity = USB_VIDEO_QUEUE)
-          val client = UsbWebSocketClient(out)
+          val client = UsbWebSocketClient(out, wifi = !isLoopbackAddress(address))
           val sender = launch {
             for (f in out) {
               client.takeConfig()?.let { send(Frame.Text(it)) }
@@ -1126,6 +1126,10 @@ class LanSignalingServer(
     /** Onay ekraninda gosterilecek kisa tarayici adi, or. "Chrome · Windows". */
     internal fun describeBrowser(userAgent: String?): String {
       val ua = userAgent.orEmpty()
+      // Tahtadaki EkranCast Tahta programinin hizli goruntuleyicisi (Chrome degil)
+      if (ua.contains("EkranCastTahta/")) {
+        return if (ua.contains("Linux")) "EkranCast Tahta · Linux" else "EkranCast Tahta · Windows"
+      }
       val browser = when {
         ua.contains("Edg/") -> "Edge"
         ua.contains("OPR/") -> "Opera"
@@ -1162,7 +1166,10 @@ class LanSignalingServer(
  * Bir USB goruntu baglantisinin kuyrugu. Kuyruk dolunca kare atilir ve bir sonraki anahtar kareye kadar ara kareler
  * gonderilmez (tahtanin cozucusu eksik kareyle bozulmasin). Yapilandirma iletisi bir sonraki kareden once gider.
  */
-internal class UsbWebSocketClient(private val out: Channel<Frame>) : UsbVideoClient {
+internal class UsbWebSocketClient(
+  private val out: Channel<Frame>,
+  override val wifi: Boolean = false,
+) : UsbVideoClient {
   @Volatile
   private var needKey = true
 

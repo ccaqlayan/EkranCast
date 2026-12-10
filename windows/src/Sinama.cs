@@ -54,6 +54,140 @@ namespace EkranCastUsb
             Bekle(toplam > 0 && gecen == toplam, "karekod vektörleri qr.js ile birebir (" + gecen + "/" + toplam + ")" + (ilk != null ? " ilk hata: " + ilk : ""));
         }
 
+        /// <summary>Hızlı görüntüleyici: çerçeve başlığı, WebSocket çerçevesi, NV12 renkleri, adres, çözücü.</summary>
+        static unsafe void GoruntuleyiciSinamalari()
+        {
+            bool anahtar;
+            long pts;
+            var vc = new byte[] { 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1, 0x65 };
+            Bekle(VideoCercevesi.Coz(vc, out anahtar, out pts) && anahtar && pts == 0x0102, "görüntü çerçevesi başlığı (anahtar, pts)");
+            vc[0] = 0;
+            Bekle(VideoCercevesi.Coz(vc, out anahtar, out pts) && !anahtar, "görüntü çerçevesi ara kare");
+            Bekle(!VideoCercevesi.Coz(new byte[9], out anahtar, out pts), "boş görüntü çerçevesi reddedilir");
+
+            byte[] c = WsIstemci.Cerceve(1, Encoding.ASCII.GetBytes("abc"), new byte[] { 1, 2, 3, 4 });
+            Bekle(c.Length == 9 && c[0] == 0x81 && c[1] == 0x83 && c[6] == ('a' ^ 1) && c[8] == ('c' ^ 3), "WebSocket kısa çerçeve (maskeli)");
+            c = WsIstemci.Cerceve(2, new byte[200], new byte[] { 9, 9, 9, 9 });
+            Bekle(c[1] == 0xFE && c[2] == 0 && c[3] == 200 && c.Length == 208, "WebSocket orta çerçeve (16 bit boy)");
+            c = WsIstemci.Cerceve(2, new byte[70000], new byte[] { 0, 0, 0, 0 });
+            Bekle(c[1] == 0xFF && c[7] == 0x01 && c[8] == 0x11 && c[9] == 0x70 && c.Length == 70014, "WebSocket uzun çerçeve (64 bit boy)");
+
+            // NV12 → BGRA: 2x2, tek renk
+            Func<byte, byte, byte, int, bool, uint> renk = (yy, u, v, m, tam) =>
+                Nv12.Bgraya(new byte[] { yy, yy, yy, yy, u, v }, 2, 2, m, tam)[0];
+            Bekle(renk(235, 128, 128, 2, false) == 0xFFFFFFFF, "NV12 beyaz (BT.601 sınırlı)");
+            Bekle(renk(16, 128, 128, 2, false) == 0xFF000000, "NV12 siyah (BT.601 sınırlı)");
+            Bekle(renk(81, 90, 240, 2, false) == 0xFFFF0000, "NV12 kırmızı (BT.601 sınırlı) = " + renk(81, 90, 240, 2, false).ToString("X8"));
+            Bekle(renk(235, 128, 128, 1, false) == 0xFFFFFFFF && renk(255, 128, 128, 1, true) == 0xFFFFFFFF, "NV12 beyaz (BT.709 sınırlı/tam)");
+            uint yesil = renk(145, 54, 34, 2, false);
+            Bekle(((yesil >> 8) & 0xFF) >= 250 && ((yesil >> 16) & 0xFF) <= 5 && (yesil & 0xFF) <= 5, "NV12 yeşil (BT.601 sınırlı) = " + yesil.ToString("X8"));
+
+            // Paralel dönüşüm tek iş parçacıklıyla aynı (tek genişlik ve yükseklik dahil)
+            int w = 67, h = 131, cw = 68;
+            var nv = new byte[cw * h + cw * ((h + 1) / 2)];
+            new Random(7).NextBytes(nv);
+            var tek = new uint[w * h];
+            var par = new uint[w * h];
+            fixed (byte* p = nv)
+            fixed (uint* t1 = tek)
+            fixed (uint* t2 = par)
+            {
+                Nv12.Bgraya(p, p + cw * h, cw, w, h, (byte*)t1, w * 4, 2, false, false);
+                Nv12.Bgraya(p, p + cw * h, cw, w, h, (byte*)t2, w * 4, 2, false, true);
+            }
+            bool ayni = true;
+            for (int i = 0; i < tek.Length; i++) if (tek[i] != par[i]) { ayni = false; break; }
+            Bekle(ayni, "NV12 paralel dönüşüm = tek iş parçacıklı");
+
+            TabletAdresi a = TabletAdresi.Coz("http://192.168.1.5:8080/#a=abc123&tam=1&t=T%201&h=eHg");
+            Bekle(a != null && a.Host == "192.168.1.5" && a.Port == 8080 && a.Anahtar == "abc123" && a.Tahta == "T 1" && !a.Usb,
+                "görüntüleyici adresi (Wi-Fi)");
+            a = TabletAdresi.Coz(Sabitler.SayfaAdresi);
+            Bekle(a != null && a.Usb && a.Anahtar == null, "görüntüleyici adresi (USB)");
+            Bekle(TabletAdresi.Coz("javascript:alert(1)") == null && TabletAdresi.Coz(null) == null, "geçersiz görüntüleyici adresi");
+            Bekle(JetonDeposu.Yukle(Path.Combine(Path.GetTempPath(), "ekrancast-olmayan-" + Guid.NewGuid() + ".json")).Count == 0,
+                "jeton deposu: dosya yoksa boş");
+
+            // Windows'un H.264 çözücüsü (Media Foundation)
+            try
+            {
+                using (var coz = new H264Cozucu(1280, 720))
+                {
+                    r.AppendLine("Bilgi: çözücü = " + coz.Bilgi);
+                }
+                Bekle(true, "Media Foundation H.264 çözücü kuruldu");
+            }
+            catch (Exception e)
+            {
+                Bekle(false, "Media Foundation H.264 çözücü kuruldu: " + e.Message);
+            }
+            OrnekAkisiCoz();
+        }
+
+        /// <summary>Tabletin ürettiği gerçek akıştan kayıt (tools\ornek-goruntu.bin; yalnızca depoda) çözülür.
+        /// Biçim: [4 bayt BE uzunluk][/usbvideo çerçevesi]… ; ilk kayıt usb_video_config metnidir.</summary>
+        static void OrnekAkisiCoz()
+        {
+            string yol = null;
+            for (string d = AppDomain.CurrentDomain.BaseDirectory; d != null; d = Path.GetDirectoryName(d.TrimEnd('\\')))
+            {
+                string aday = Path.Combine(d, @"tools\ornek-goruntu.bin");
+                if (File.Exists(aday)) { yol = aday; break; }
+                if (Path.GetPathRoot(d) == d) break;
+            }
+            if (yol == null)
+            {
+                r.AppendLine("Bilgi: örnek görüntü kaydı yok (tools\\ornek-goruntu.bin); çözme sınaması atlandı.");
+                return;
+            }
+            byte[] tum = File.ReadAllBytes(yol);
+            int ofs = 0, w = 0, h = 0, kare = 0, gw = 0, gh = 0, sira = 0;
+            H264Cozucu coz = null;
+            try
+            {
+                while (ofs + 4 <= tum.Length)
+                {
+                    int n = (tum[ofs] << 24) | (tum[ofs + 1] << 16) | (tum[ofs + 2] << 8) | tum[ofs + 3];
+                    ofs += 4;
+                    var parca = new byte[n];
+                    Array.Copy(tum, ofs, parca, 0, n);
+                    ofs += n;
+                    if (coz == null)
+                    {
+                        Dictionary<string, object> ayar = Json.Nesne(Encoding.UTF8.GetString(parca));
+                        w = Json.Sayi(ayar, "width", 0);
+                        h = Json.Sayi(ayar, "height", 0);
+                        coz = new H264Cozucu(w, h);
+                        coz.Kare += delegate(IntPtr p, int adim, int satir, int gen, int yuk, int m, bool tam)
+                        {
+                            kare++;
+                            gw = gen;
+                            gh = yuk;
+                        };
+                        continue;
+                    }
+                    try
+                    {
+                        coz.Coz(parca, VideoCercevesi.Baslik, parca.Length - VideoCercevesi.Baslik, 0);
+                    }
+                    catch (Exception e)
+                    {
+                        throw new Exception("çerçeve " + sira + " (" + parca.Length + " bayt, anahtar " + (parca[0] & 1) + ", çözülen " + kare + "): " + e.Message);
+                    }
+                    sira++;
+                }
+                Bekle(kare > 0 && gw == w && gh == h, "örnek akış çözüldü: " + kare + " kare, " + gw + "x" + gh + " (beklenen " + w + "x" + h + ")");
+            }
+            catch (Exception e)
+            {
+                Bekle(false, "örnek akış çözülemedi: " + e.Message);
+            }
+            finally
+            {
+                if (coz != null) coz.Dispose();
+            }
+        }
+
         static void KablosuzSinamalari()
         {
             // JSON
@@ -180,6 +314,7 @@ namespace EkranCastUsb
             Bekle(Sabitler.SayfaAdresi.StartsWith("http://localhost:38080/#tam=1"), "sayfa adresi");
             KablosuzSinamalari();
             KarekodSinamalari();
+            GoruntuleyiciSinamalari();
 
             r.AppendLine();
             r.AppendLine("Bilgi: " + Deneme.WindowsSurumu());

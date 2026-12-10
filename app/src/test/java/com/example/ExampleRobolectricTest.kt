@@ -541,6 +541,8 @@ class ExampleRobolectricTest {
     assertEquals("Chrome · Windows", LanSignalingServer.describeBrowser(
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/147.0 Safari/537.36"
     ))
+    assertEquals("EkranCast Tahta · Windows", LanSignalingServer.describeBrowser("EkranCastTahta/1.0.44 (Windows NT 10.0)"))
+    assertEquals("EkranCast Tahta · Linux", LanSignalingServer.describeBrowser("EkranCastTahta/1.0.44 (Linux)"))
   }
 
   @Test
@@ -784,6 +786,12 @@ class ExampleRobolectricTest {
     val high = com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(100, 60, 100))
     assertEquals(2_000_000, low)
     assertEquals(24_000_000, high)
+    // Wi-Fi'den (hizli goruntuleyici) ayni kanal: tavan uygulanir, dusuk ayar degismez.
+    assertEquals(com.example.service.WIFI_MAX_BITRATE_BPS, com.example.service.usbBitrateBps(
+      com.example.model.StreamQualityConfig(100, 60, 100), wifi = true))
+    assertEquals(2_000_000, com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(35, 10, 25), wifi = true))
+    assertFalse(com.example.server.UsbWebSocketClient(kotlinx.coroutines.channels.Channel(1)).wifi)
+    assertTrue(com.example.server.UsbWebSocketClient(kotlinx.coroutines.channels.Channel(1), wifi = true).wifi)
 
     // Kuyruk: anahtar kare gelmeden ara kare gonderilmez; dolunca kare atilir ve yeniden anahtar beklenir.
     val ch = kotlinx.coroutines.channels.Channel<io.ktor.websocket.Frame>(capacity = 2)
