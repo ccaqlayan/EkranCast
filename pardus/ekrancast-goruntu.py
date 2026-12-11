@@ -589,6 +589,15 @@ def olcum_kutulari(o):
     return kutular
 
 
+def orta_deger(dizi):
+    """Gecikme dalgasi icin orta deger (ortalama tek gecikmis kareyle sisiyordu). Bos dizide 0."""
+    if not dizi:
+        return 0
+    d = sorted(dizi)
+    n = len(d)
+    return d[n // 2] if n % 2 else (d[n // 2 - 1] + d[n // 2]) / 2
+
+
 def durgun_ekran_mi(gelen, mbit):
     """Tablet ekrani durgunken az kare gonderir; olcumdeki yuksek gecikme dalgasi o zaman yaniltici olabilir."""
     return 0 < gelen < 8 and mbit < 0.5
@@ -771,7 +780,7 @@ def pencere_calistir(adres_metni):
 
     durum = {"kod": CIKIS_NORMAL, "bitiyor": False}
     olcum = {"gosterilen": 0, "itilen": 0, "atlanan": 0, "hata": 0, "son_kare": 0.0,
-             "birikme_toplam": 0.0, "birikme_sayi": 0, "en_az_fark": None, "en_az_zaman": 0.0}
+             "birikme": [], "en_az_fark": None, "en_az_zaman": 0.0}
     anahtar_bekle = [True]
     hatlar = {}
 
@@ -1028,8 +1037,7 @@ def pencere_calistir(adres_metni):
         if olcum["en_az_fark"] is None or simdi - olcum["en_az_zaman"] > 10e6:
             olcum["en_az_fark"], olcum["en_az_zaman"] = fark, simdi
         olcum["en_az_fark"] = min(olcum["en_az_fark"], fark)
-        olcum["birikme_toplam"] += fark - olcum["en_az_fark"]
-        olcum["birikme_sayi"] += 1
+        olcum["birikme"].append(fark - olcum["en_az_fark"])
         # Hat geride kaldiysa (itilen - gosterilen buyuk) ara kareleri at, anahtar kare iste: gecikme birikmez.
         geride = olcum["itilen"] - olcum["gosterilen"] > 8 and olcum["gosterilen"] > 0
         if (anahtar_bekle[0] or geride) and not anahtar:
@@ -1117,9 +1125,8 @@ def pencere_calistir(adres_metni):
                     except Exception:
                         pass
         al, gs, by = bag.alinan, olcum["gosterilen"], bag.bayt
-        bs = olcum["birikme_sayi"]
-        birikme = int(olcum["birikme_toplam"] / bs / 1000) if bs else 0
-        olcum["birikme_toplam"], olcum["birikme_sayi"] = 0.0, 0
+        ornek, olcum["birikme"] = olcum["birikme"], []
+        birikme = int(orta_deger(ornek) / 1000)
         islemci = islemci_olcer.oku()
         gelen, gosterilen_sn, mbit = al - onceki["alinan"], gs - onceki["gosterilen"], (by - onceki["bayt"]) * 8 / 1e6
         satir = ("alınan %d/sn  gösterilen %d/sn  veri %.1f Mbit/sn  birikme %d ms  gidiş-dönüş %d ms  "
@@ -1295,6 +1302,8 @@ def sinama(kayit_yolu=None):
                                                              rtt=-1, islemci=None))}
     bekle(k3["dalga"][1] == "" and k3["rtt"][0] == "–" and k3["islemci"][0] == "–" and durgun_ekran_mi(4, 0.1)
           and not durgun_ekran_mi(30, 4.0) and not durgun_ekran_mi(0, 0.0), "olcum karti: durgun ekran")
+    bekle(orta_deger([]) == 0 and orta_deger([5, 900, 7]) == 7 and orta_deger([4, 8, 2, 6]) == 5,
+          "gecikme dalgasi: orta deger")
     io_ = IslemciOlcer()
     bekle(io_.oku() is None, "islemci olcer: ilk okuma bos")
     sum(i * i for i in range(200000))

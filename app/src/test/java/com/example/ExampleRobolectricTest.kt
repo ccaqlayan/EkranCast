@@ -781,6 +781,11 @@ class ExampleRobolectricTest {
     assertEquals("avc1.640028", com.example.service.avcCodecStringFromAnnexB(sps))
     assertEquals("avc1.42C028", com.example.service.avcCodecStringFromAnnexB(byteArrayOf(1, 2, 3)))
 
+    // Kodlama gecikmesi ozeti: orta deger ve en cok; yalniz ilk count deger sayilir.
+    assertEquals(null, com.example.service.medianAndMaxMs(IntArray(4), 0))
+    assertEquals(7 to 900, com.example.service.medianAndMaxMs(intArrayOf(5, 900, 7, 99999), 3))
+    assertEquals(5 to 8, com.example.service.medianAndMaxMs(intArrayOf(4, 8, 2, 6), 4))
+
     // Bit hizi sinirlar icinde; kalite artinca artar.
     val low = com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(35, 10, 25))
     val high = com.example.service.usbBitrateBps(com.example.model.StreamQualityConfig(100, 60, 100))

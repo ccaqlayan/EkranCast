@@ -68,6 +68,8 @@ namespace EkranCastUsb
             ok = OlcumKutulari.Hesapla("Wi-Fi", 4, 4, 0.1, -1, 488, 0, 0, 0, -1);
             Bekle(ok[4].Seviye == 0 && ok[3].Deger == "–" && ok[7].Deger == "–" && OlcumKutulari.DurgunEkran(4, 0.1) &&
                   !OlcumKutulari.DurgunEkran(30, 4) && !OlcumKutulari.DurgunEkran(0, 0), "ölçüm kartı: durgun ekran");
+            Bekle(OlcumKutulari.OrtaDeger(new long[0]) == 0 && OlcumKutulari.OrtaDeger(new long[] { 5, 900, 7 }) == 7 &&
+                  OlcumKutulari.OrtaDeger(new long[] { 4, 8, 2, 6 }) == 5, "gecikme dalgası: orta değer");
 
             var vc = new byte[] { 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1, 0x65 };
             Bekle(VideoCercevesi.Coz(vc, out anahtar, out pts) && anahtar && pts == 0x0102, "görüntü çerçevesi başlığı (anahtar, pts)");

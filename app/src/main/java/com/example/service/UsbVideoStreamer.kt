@@ -128,6 +128,17 @@ internal fun avcCodecStringFromAnnexB(data: ByteArray): String {
  * Ayni kanal Wi-Fi'den (hizli goruntuleyici) kullanildiginda [WIFI_MAX_BITRATE_BPS] tavani uygulanir: Wi-Fi'de
  * yeniden gonderimler gecikme biriktirmesin.
  */
+/**
+ * Kodlama gecikmesi ozeti: ilk [count] degerin orta degeri ve en buyugu (ms); deger yoksa null.
+ * Dizi siralanir.
+ */
+internal fun medianAndMaxMs(values: IntArray, count: Int): Pair<Int, Int>? {
+  if (count <= 0) return null
+  values.sort(0, count)
+  val median = if (count % 2 == 1) values[count / 2] else (values[count / 2 - 1] + values[count / 2]) / 2
+  return median to values[count - 1]
+}
+
 internal fun usbBitrateBps(config: StreamQualityConfig, wifi: Boolean = false): Int {
   val c = config.sanitized()
   val q = c.qualityPercent / 100.0
@@ -214,6 +225,9 @@ class UsbVideoStreamer(
   private var statDropped = 0
   private var statKeyRequests = 0
   private var statSinceMs = 0L
+  // Kodlama gecikmesi: yakalama ani (kare zaman damgasi, System.nanoTime tabani) -> kodlayici ciktisi.
+  private val statLatencyMs = IntArray(1024)
+  private var statLatencyCount = 0
 
   private fun maybeLogSummary(now: Long) {
     if (statSinceMs == 0L) statSinceMs = now
@@ -221,8 +235,10 @@ class UsbVideoStreamer(
     AppLog.i(
       "usbgoruntu",
       "ozet ${(now - statSinceMs) / 1000}sn: kare $statFrames, anahtar $statKeys, ${statBytes / 1024} KB, " +
-        "kuyruk dolu $statDropped, anahtar istegi $statKeyRequests, istemci ${UsbVideoHub.snapshot().size}, ${encW}x$encH",
+        "kuyruk dolu $statDropped, anahtar istegi $statKeyRequests, istemci ${UsbVideoHub.snapshot().size}, ${encW}x$encH" +
+        (medianAndMaxMs(statLatencyMs, statLatencyCount)?.let { (orta, enCok) -> ", kodlama gecikmesi orta $orta ms en cok $enCok ms" } ?: ""),
     )
+    statLatencyCount = 0
     statFrames = 0
     statKeys = 0
     statBytes = 0L
@@ -385,6 +401,8 @@ class UsbVideoStreamer(
             for (c in UsbVideoHub.snapshot()) if (!c.offerPacket(packet, key)) dropped = true
             statFrames++
             if (key) statKeys++
+            val latencyMs = (System.nanoTime() / 1000 - info.presentationTimeUs) / 1000
+            if (latencyMs in 0..5000 && statLatencyCount < statLatencyMs.size) statLatencyMs[statLatencyCount++] = latencyMs.toInt()
             statBytes += packet.size
             if (dropped) statDropped++
             maybeLogSummary(System.currentTimeMillis())

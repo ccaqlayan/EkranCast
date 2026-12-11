@@ -99,6 +99,15 @@ namespace EkranCastUsb
         }
 
         /// <summary>Tablet ekranı durgunken az kare gönderir; gecikme dalgası o an yanıltıcı olabilir.</summary>
+        /// <summary>Gecikme dalgası için orta değer (ortalama tek gecikmiş kareyle şişiyordu). Boş dizide 0. Diziyi sıralar.</summary>
+        public static long OrtaDeger(long[] d)
+        {
+            if (d == null || d.Length == 0) return 0;
+            Array.Sort(d);
+            int n = d.Length;
+            return n % 2 == 1 ? d[n / 2] : (d[n / 2 - 1] + d[n / 2]) / 2;
+        }
+
         public static bool DurgunEkran(long gelen, double mbit)
         {
             return gelen > 0 && gelen < 8 && mbit < 0.5;
@@ -149,7 +158,9 @@ namespace EkranCastUsb
         // ölçüm
         long cozulen, gosterilen, atilan, atlanan, cozmeTik, cozmeSayi, hata;
         long sonCozulen, sonGosterilen, sonAlinan, sonBayt, sonCozmeTik, sonCozmeSayi;
-        long birikmeToplam, birikmeSayi, enAzFark = long.MaxValue, enAzSifirlama;
+        long enAzFark = long.MaxValue, enAzSifirlama;
+        // Gecikme dalgası örnekleri (µs): görüntü kanalı ekler, saniyelik iş orta değerini alır.
+        readonly List<long> dalgaOrnek = new List<long>();
         long sonKareTik;
         readonly Stopwatch saat = Stopwatch.StartNew();
         int olcumKayitSayaci;
@@ -482,8 +493,10 @@ namespace EkranCastUsb
                 Interlocked.Exchange(ref enAzFark, fark);
             }
             if (fark < Interlocked.Read(ref enAzFark)) Interlocked.Exchange(ref enAzFark, fark);
-            Interlocked.Add(ref birikmeToplam, fark - Interlocked.Read(ref enAzFark));
-            Interlocked.Increment(ref birikmeSayi);
+            lock (dalgaOrnek)
+            {
+                if (dalgaOrnek.Count < 2000) dalgaOrnek.Add(fark - Interlocked.Read(ref enAzFark));
+            }
 
             if (kayitAkisi != null)
             {
@@ -712,7 +725,8 @@ namespace EkranCastUsb
             }
 
             // Ölçüm
-            long cz, gs, at, al, by, ct, cs, bt, bs, atl, ht;
+            long cz, gs, at, al, by, ct, cs, atl, ht;
+            long[] dalgaDizi;
             lock (kareKilidi)
             {
                 cz = cozulen;
@@ -723,8 +737,11 @@ namespace EkranCastUsb
             by = Interlocked.Read(ref baglanti.AlinanBayt);
             ct = Interlocked.Read(ref cozmeTik);
             cs = Interlocked.Read(ref cozmeSayi);
-            bt = Interlocked.Exchange(ref birikmeToplam, 0);
-            bs = Interlocked.Exchange(ref birikmeSayi, 0);
+            lock (dalgaOrnek)
+            {
+                dalgaDizi = dalgaOrnek.ToArray();
+                dalgaOrnek.Clear();
+            }
             atl = Interlocked.Read(ref atlanan);
             ht = Interlocked.Read(ref hata);
             long dCs = cs - sonCozmeSayi;
@@ -750,7 +767,7 @@ namespace EkranCastUsb
             }
             long gelen = al - sonAlinan, gosterilenSn = gs - sonGosterilen;
             double mbit = (by - sonBayt) * 8 / 1e6;
-            long dalga = bs > 0 ? bt / bs / 1000 : 0;
+            long dalga = OlcumKutulari.OrtaDeger(dalgaDizi) / 1000;
             string baglantiAdi = adres.Usb ? "USB kablo" : "Wi-Fi " + adres.Host;
             string satir = string.Format(
                 "alınan {0}/sn  çözülen {1}/sn  gösterilen {2}/sn\n" +
