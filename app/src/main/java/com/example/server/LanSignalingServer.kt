@@ -313,7 +313,8 @@ class LanSignalingServer(
       withTimeoutOrNull(BRIDGE_RELOAD_GRACE_MS) { grace.await() }
       val graceResult = if (grace.isCompleted) grace.getCompleted() else null
       if (graceResult == false) return@launch // izleyici ayrildi
-      if (graceResult == true) {
+      // Atilan bir koprü tahtasi varken "yenileme" kisa yolu kullanilmaz: tablette sorulur.
+      if (graceResult == true && BRIDGE_MARK !in mustApprove) {
         bridgeGrace.remove(id)
         AppLog.i("baglanti", "koprü tahta ${shortId(id)} girdi: ayni sayfanin yenilenmesi (oteki koprü baglantisi ayrildi)")
         registerViewer(session)
