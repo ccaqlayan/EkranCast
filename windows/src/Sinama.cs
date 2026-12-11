@@ -131,6 +131,14 @@ namespace EkranCastUsb
             {
                 Bekle(false, "Media Foundation H.264 çözücü kuruldu: " + e.Message);
             }
+            try
+            {
+                Bekle(H264Cozucu.AciklikSinama(), "görünen alan (aperture) okunuyor (akış değişimi çökmesi)");
+            }
+            catch (Exception e)
+            {
+                Bekle(false, "görünen alan (aperture) okunuyor: " + e.Message);
+            }
             OrnekAkisiCoz();
         }
 

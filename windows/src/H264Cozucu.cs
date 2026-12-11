@@ -283,6 +283,37 @@ namespace EkranCastUsb
             }
         }
 
+        /// <summary>Sınama: görünen alan (aperture) blob'u yazılıp geri okunur. 1.0.51 ve öncesinde GetBlob dizisi
+        /// SAFEARRAY olarak sıralanıyordu; çözücü akış değişiminde görünen alan verince görüntüleyici 0xC0000005 ile çöküyordu.</summary>
+        internal static bool AciklikSinama()
+        {
+            lock (baslatKilidi)
+            {
+                if (!basladi)
+                {
+                    Kontrol(MFStartup(0x20070, 1));
+                    basladi = true;
+                }
+            }
+            IMFMediaType t;
+            Kontrol(MFCreateMediaType(out t));
+            try
+            {
+                var yaz = new byte[16];
+                BitConverter.GetBytes(1072).CopyTo(yaz, 8);
+                BitConverter.GetBytes(672).CopyTo(yaz, 12);
+                t.SetBlob(ref MF_MT_MINIMUM_DISPLAY_APERTURE, yaz, 16);
+                var oku = new byte[16];
+                int boy;
+                return t.GetBlob(ref MF_MT_MINIMUM_DISPLAY_APERTURE, oku, 16, out boy) >= 0 && boy == 16
+                       && BitConverter.ToInt32(oku, 8) == 1072 && BitConverter.ToInt32(oku, 12) == 672;
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(t);
+            }
+        }
+
         public void Dispose()
         {
             CikisiBirak();
@@ -329,7 +360,7 @@ namespace EkranCastUsb
             void GetDouble();
             [PreserveSig] int GetGUID(ref Guid k, out Guid v);
             void GetStringLength(); void GetString(); void GetAllocatedString(); void GetBlobSize();
-            [PreserveSig] int GetBlob(ref Guid k, [Out] byte[] tampon, int boy, out int yazilan);
+            [PreserveSig] int GetBlob(ref Guid k, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] tampon, int boy, out int yazilan);
             void GetAllocatedBlob(); void GetUnknown(); void SetItem(); void DeleteItem(); void DeleteAllItems();
             void SetUINT32(ref Guid k, int v);
             void SetUINT64(ref Guid k, long v);
@@ -348,13 +379,15 @@ namespace EkranCastUsb
             void GetDouble();
             [PreserveSig] int GetGUID(ref Guid k, out Guid v);
             void GetStringLength(); void GetString(); void GetAllocatedString(); void GetBlobSize();
-            [PreserveSig] int GetBlob(ref Guid k, [Out] byte[] tampon, int boy, out int yazilan);
+            [PreserveSig] int GetBlob(ref Guid k, [Out, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] tampon, int boy, out int yazilan);
             void GetAllocatedBlob(); void GetUnknown(); void SetItem(); void DeleteItem(); void DeleteAllItems();
             void SetUINT32(ref Guid k, int v);
             void SetUINT64(ref Guid k, long v);
             void SetDouble();
             void SetGUID(ref Guid k, ref Guid v);
-            void SetString(); void SetBlob(); void SetUnknown(); void LockStore(); void UnlockStore();
+            void SetString();
+            void SetBlob(ref Guid k, [In, MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 2)] byte[] v, int boy);
+            void SetUnknown(); void LockStore(); void UnlockStore();
             void GetCount(); void GetItemByIndex(); void CopyAllItems();
         }
 
