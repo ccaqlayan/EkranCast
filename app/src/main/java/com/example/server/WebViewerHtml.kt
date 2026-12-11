@@ -3059,8 +3059,29 @@ object WebViewerHtml {
           if (hint) hint.classList.remove('visible');
           if (pingTimer) clearInterval(pingTimer);
           usbConnectionLost();
-          setTimeout(connectWebSocket, 1500);
+          setTimeout(reconnectAfterDrop, 1500);
         };
+      }
+
+      // Kopukluktan sonra sayfa yenilenir. Yerel ag/USB sayfasi once WebSocket ACMAZ: tableti /health ile yoklar,
+      // ulasinca yalnizca yeniler. (Once WebSocket acip hemen yenilemek, tahta onay gerektiriyorsa tablette onay
+      // sorusunu bir acip kapatiyordu; ardindan ikinci soru geliyordu.) Site koprusunde eski yol surer.
+      function reconnectAfterDrop() {
+        if (window.EKRANCAST_WS_URL) { connectWebSocket(); return; }
+        if (usbNavigating) return;
+        const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+        const timer = setTimeout(() => { if (ctrl) ctrl.abort(); }, 3000);
+        fetch('/health?r=' + Date.now(), { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined })
+          .then((r) => {
+            clearTimeout(timer);
+            if (r && r.ok && !usbNavigating) location.reload();
+            else setTimeout(reconnectAfterDrop, 1500);
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            usbConnectionLost();
+            setTimeout(reconnectAfterDrop, 1500);
+          });
       }
 
       // Ders modu: site (caqlayan.com.tr/baglan) tahtayi buraya "tam=1" ile yonlendirdiyse tahtaya ilk dokunusta tam

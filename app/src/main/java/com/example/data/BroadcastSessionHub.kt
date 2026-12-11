@@ -155,11 +155,33 @@ object BroadcastSessionHub {
 
   fun addPendingViewerRequest(request: PendingViewerRequest) {
     _pendingViewerRequests.update { it + request }
+    noteShownApproval()
   }
 
   fun removePendingViewerRequest(id: String) {
     _pendingViewerRequests.update { list -> list.filterNot { it.id == id } }
+    noteShownApproval()
   }
+
+  /** Ekranda gosterilen (ilk) onay sorusu ve gorundugu an: yeni acilan soruya kaza ile "Izin ver" denmesin. */
+  @Volatile private var shownApprovalId: String? = null
+  @Volatile private var shownApprovalAtMs: Long = 0L
+
+  private fun noteShownApproval(nowMs: Long = System.currentTimeMillis()) {
+    synchronized(this) {
+      val first = _pendingViewerRequests.value.firstOrNull()?.id
+      if (first != shownApprovalId) {
+        shownApprovalId = first
+        shownApprovalAtMs = nowMs
+      }
+    }
+  }
+
+  /** Soru gorundukten sonraki [APPROVAL_TAP_GUARD_MS] icinde gelen "Izin ver" dokunusu yok sayilir. */
+  internal fun approvalTapAllowed(id: String, nowMs: Long = System.currentTimeMillis()): Boolean =
+    id != shownApprovalId || nowMs - shownApprovalAtMs >= APPROVAL_TAP_GUARD_MS
+
+  internal const val APPROVAL_TAP_GUARD_MS = 800L
 
   /** Onay bekleyen baglantinin tahta adi (tablette verilen ya da tahtanin bildirdigi). */
   fun pendingBoardName(clientId: String): String? = BoardDirectory.pendingName(clientId)
@@ -173,6 +195,10 @@ object BroadcastSessionHub {
   }
 
   fun approveViewer(id: String) {
+    if (!approvalTapAllowed(id)) {
+      AppLog.i("baglanti", "onay dokunusu yok sayildi: soru yeni acildi (0,8 sn)")
+      return
+    }
     lanServer.resolvePendingViewer(id, approved = true)
   }
 

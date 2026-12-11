@@ -867,6 +867,27 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun approvalPrompt_ignoresAllowTapRightAfterItAppears() {
+    val a = com.example.data.PendingViewerRequest("onay-a", "10.0.0.7", "Chrome · Linux")
+    val b = com.example.data.PendingViewerRequest("onay-b", "10.0.0.8", "Chrome · Linux")
+    try {
+      BroadcastSessionHub.addPendingViewerRequest(a)
+      val t = System.currentTimeMillis()
+      assertFalse(BroadcastSessionHub.approvalTapAllowed("onay-a", t))
+      assertTrue(BroadcastSessionHub.approvalTapAllowed("onay-a", t + BroadcastSessionHub.APPROVAL_TAP_GUARD_MS + 100))
+      // Arkadaki soru one gecince sure onun icin yeniden baslar.
+      BroadcastSessionHub.addPendingViewerRequest(b)
+      BroadcastSessionHub.removePendingViewerRequest("onay-a")
+      val t2 = System.currentTimeMillis()
+      assertFalse(BroadcastSessionHub.approvalTapAllowed("onay-b", t2))
+      assertTrue(BroadcastSessionHub.approvalTapAllowed("onay-b", t2 + BroadcastSessionHub.APPROVAL_TAP_GUARD_MS + 100))
+    } finally {
+      BroadcastSessionHub.removePendingViewerRequest("onay-a")
+      BroadcastSessionHub.removePendingViewerRequest("onay-b")
+    }
+  }
+
+  @Test
   fun kick_revokesTokenAndForcesTabletApprovalAgain() {
     val key = "e2020083f616dd50c04ce5715acd1e21"
     val board = "0123456789abcdef0123456789abcdef"
