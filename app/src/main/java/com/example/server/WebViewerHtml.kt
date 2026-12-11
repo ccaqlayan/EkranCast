@@ -2629,7 +2629,11 @@ object WebViewerHtml {
             if (msg.reason === 'zaman_asimi') reasonText = 'Tabletten yanıt gelmedi. Yeniden denemek için sayfayı yenileyin.';
             else if (msg.reason === 'cok_fazla_istek') reasonText = 'Çok sık denendi. Bir dakika bekleyip sayfayı yenileyin.';
             else if (msg.reason === 'mesgul') reasonText = 'Tablette bekleyen başka bağlantı istekleri var. Biraz sonra sayfayı yenileyin.';
-            showAuthOverlay('Bağlantıya izin verilmedi', reasonText, false);
+            else if (msg.reason === 'atildi') {
+              reasonText = 'Yeniden izlemek için sayfayı yenileyin; tablette yeniden izin istenir.';
+              try { stopUsbVideo(); } catch (_) {}
+            }
+            showAuthOverlay(msg.reason === 'atildi' ? 'Tablet bu tahtayı yayından çıkardı' : 'Bağlantıya izin verilmedi', reasonText, false);
             break;
           }
           case 'pong': {

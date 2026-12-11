@@ -33,6 +33,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -204,6 +205,36 @@ private fun ConnectedBoardRow(board: ConnectedBoard, known: Map<String, KnownBoa
     board.browser?.takeIf { it.isNotBlank() && board.route != BoardRoute.SITE },
     stringResource(R.string.boards_connected_at, formatTime(board.connectedAtMs)),
   ).joinToString(" · ")
+  var confirmKick by remember(board.clientId) { mutableStateOf(false) }
+  val shownName = name ?: stringResource(R.string.boards_unnamed)
+
+  if (confirmKick) {
+    AlertDialog(
+      onDismissRequest = { confirmKick = false },
+      title = { Text(stringResource(R.string.boards_kick_confirm_title, shownName)) },
+      text = { Text(stringResource(R.string.boards_kick_confirm_body)) },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            confirmKick = false
+            // Ayni tahtanin tum baglantilari (ornegin sayfa + ikinci sekme) birlikte cikarilir.
+            val key = board.boardId ?: board.clientId
+            val ids = BoardDirectory.connected.value
+              .filter { (it.boardId ?: it.clientId) == key }
+              .map { it.clientId }
+              .ifEmpty { listOf(board.clientId) }
+            BroadcastSessionHub.kickBoard(ids)
+          },
+          modifier = Modifier.testTag("board_kick_confirm"),
+        ) {
+          Text(stringResource(R.string.boards_kick_confirm_yes), color = MaterialTheme.colorScheme.error)
+        }
+      },
+      dismissButton = {
+        TextButton(onClick = { confirmKick = false }) { Text(stringResource(R.string.boards_tablets_confirm_no)) }
+      },
+    )
+  }
 
   Surface(
     shape = RoundedCornerShape(20.dp),
@@ -237,6 +268,21 @@ private fun ConnectedBoardRow(board: ConnectedBoard, known: Map<String, KnownBoa
             text = details,
             fontSize = 12.5.sp,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        OutlinedButton(
+          onClick = { confirmKick = true },
+          shape = RoundedCornerShape(14.dp),
+          border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+          modifier = Modifier
+            .heightIn(min = 44.dp)
+            .testTag("board_kick_$index"),
+        ) {
+          Text(
+            stringResource(R.string.boards_kick),
+            color = MaterialTheme.colorScheme.error,
+            fontWeight = FontWeight.SemiBold,
           )
         }
       }

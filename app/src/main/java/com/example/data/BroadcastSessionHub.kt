@@ -180,6 +180,9 @@ object BroadcastSessionHub {
     lanServer.resolvePendingViewer(id, approved = false)
   }
 
+  /** Bagli tahtalar penceresinden "Yayindan at": tahta cikarilir, yeniden gelirse tablette izin sorulur. */
+  fun kickBoard(clientIds: Collection<String>): Int = lanServer.kickViewers(clientIds)
+
   /** Yerel sunucuya onaysiz giris anahtari; bulut koprusu henuz kurulmadiysa null (yalnizca onayla girilir). */
   fun currentLanAccessKey(): String? = cloudBridgeClientInstance?.let { client ->
     runCatching { client.lanAccessKey() }.getOrNull()

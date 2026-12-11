@@ -187,6 +187,10 @@
     <string name="boards_tablets_confirm_body">Bu tablet o tahtada artık hatırlanmaz; bir dahaki sefere karekod ya da kodla bağlanmak gerekir. Silme, tahta bağlantı sayfasını bir sonraki açışında uygulanır.</string>
     <string name="boards_tablets_confirm_yes">Sil</string>
     <string name="boards_tablets_confirm_no">Vazgeç</string>
+    <string name="boards_kick">Yayından at</string>
+    <string name="boards_kick_confirm_title">%1$s yayından atılsın mı?</string>
+    <string name="boards_kick_confirm_body">Bu tahtadaki görüntü hemen kapanır. Tahta yeniden izlemek isterse tablette yeniden izin sorulur; siz onaylamadıkça bağlanamaz.</string>
+    <string name="boards_kick_confirm_yes">Yayından at</string>
     <string name="desktop_pair_searching">Tahta tableti arıyor… Tahtadaki EkranCast ekranı açık kalsın.</string>
     <string name="desktop_pair_searching_hint">Tahta hâlâ bulamadıysa tahtadaki ekranda "Adresle bağlan" kutusuna şunu yazın: %1$s</string>
     <string name="desktop_pair_failed_attempts">Kod çok kez yanlış denendi. Tahtada yeni kod alıp yeniden okutun.</string>

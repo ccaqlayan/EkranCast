@@ -312,6 +312,7 @@ class Baglanti(object):
         self.alinan = 0
         self.bayt = 0
         self.hic_baglanmadi = True
+        self.reddedildi = None
         self.son_anahtar_istegi = 0.0
 
     def baslat(self):
@@ -365,6 +366,9 @@ class Baglanti(object):
                     g.kapat()
             if self.bitti.is_set():
                 break
+            if self.reddedildi:
+                self.cb_durum(self.reddedildi, True)
+                break
             deneme += 1
             bekle = 1.5 if self.adres["usb"] else (1.0 if deneme <= 1 else 2.0 if deneme == 2 else 5.0)
             self.cb_durum("Kablo bağlantısı bekleniyor… (tablette EkranCast açık olmalı)" if self.adres["usb"] else
@@ -401,7 +405,14 @@ class Baglanti(object):
         elif tur == "auth_pending":
             self.cb_durum("Tabletten izin bekleniyor: tablette çıkan soruya \"İzin ver\" deyin.", False)
         elif tur == "auth_denied":
-            self.cb_durum("Tablet bağlantıya izin vermedi.", True)
+            # Reddedilen/atilan goruntuleyici yeniden baglanmaz (tablete soru yagmasin).
+            neden = n.get("reason") or ""
+            m = {"atildi": "Tablet bu tahtayı yayından çıkardı.",
+                 "zaman_asimi": "Tabletten yanıt gelmedi.",
+                 "cok_fazla_istek": "Çok sık denendi; bir dakika bekleyin."}.get(neden, "Tablet bağlantıya izin vermedi.")
+            self.reddedildi = m + " Yeniden izlemek için bu pencereyi kapatıp yeniden bağlanın (tablette izin istenir)."
+            kayit("tablet izin vermedi (%s)" % neden)
+            self.cb_durum(self.reddedildi, True)
         elif tur == "lan_address":
             if n.get("key"):
                 jeton_yaz(self.anahtar_adi, None, n.get("key"))
@@ -871,6 +882,9 @@ def pencere_calistir(adres_metni):
             durum_yazi.set_text(metin)
             ctx = durum_yazi.get_style_context()
             (ctx.add_class if hata else ctx.remove_class)("hata")
+            if bag.reddedildi:
+                alan.hide()  # atildi/reddedildi: son kare ekranda donup kalmasin
+                seritte.set_reveal_child(True)
             return False
         GLib.idle_add(uygula)
 

@@ -157,7 +157,11 @@ namespace EkranCastUsb
         readonly ManualResetEvent durEvent = new ManualResetEvent(false);
         readonly AutoResetEvent yetkiGeldi = new AutoResetEvent(false);
         volatile bool yetkili;
+        volatile string reddedildi;
         long sonAnahtarIstegi;
+
+        /// <summary>Tablet izin vermedi ya da tahtayı yayından çıkardı: yeniden bağlanılmaz.</summary>
+        public bool Reddedildi { get { return reddedildi != null; } }
 
         public volatile string YayinDurumu = "";
         public volatile int GidisDonusMs = -1;
@@ -251,6 +255,11 @@ namespace EkranCastUsb
                     if (g != null) g.Dispose();
                 }
                 if (bitti) break;
+                if (reddedildi != null)
+                {
+                    DurumBildir(reddedildi, true);
+                    break;
+                }
                 deneme++;
                 int bekle = adres.Usb ? 1500 : (deneme <= 1 ? 1000 : deneme == 2 ? 2000 : 5000);
                 DurumBildir(adres.Usb ? "Kablo bağlantısı bekleniyor… (tablette EkranCast açık olmalı)"
@@ -304,8 +313,18 @@ namespace EkranCastUsb
                     DurumBildir("Tabletten izin bekleniyor: tablette çıkan soruya \"İzin ver\" deyin.", false);
                     break;
                 case "auth_denied":
-                    DurumBildir("Tablet bağlantıya izin vermedi.", true);
+                {
+                    // Reddedilen/atılan görüntüleyici yeniden bağlanmaz (tablete soru yağmasın).
+                    string neden = Json.Metin(n, "reason") ?? "";
+                    reddedildi = neden == "atildi" ? "Tablet bu tahtayı yayından çıkardı."
+                               : neden == "zaman_asimi" ? "Tabletten yanıt gelmedi."
+                               : neden == "cok_fazla_istek" ? "Çok sık denendi; bir dakika bekleyin."
+                               : "Tablet bağlantıya izin vermedi.";
+                    reddedildi += " Yeniden izlemek için bu pencereyi kapatıp yeniden bağlanın (tablette izin istenir).";
+                    DurumBildir(reddedildi, true);
+                    Kayit.Yaz("Görüntüleyici: tablet izin vermedi (" + neden + ")");
                     break;
+                }
                 case "lan_address":
                 {
                     string k = Json.Metin(n, "key");

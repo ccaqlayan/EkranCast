@@ -581,6 +581,14 @@ namespace EkranCastUsb
         {
             // Görüntü yokken durum kutusu
             bool goruntuVar = Environment.TickCount - Interlocked.Read(ref sonKareTik) < 2500 && Interlocked.Read(ref gosterilen) > 0;
+            if (baglanti.Reddedildi)
+            {
+                // Tablet yayından çıkardı / izin vermedi: son kare ekranda donup kalmasın, şerit görünsün.
+                goruntuVar = false;
+                if (resim.Visibility == Visibility.Visible) resim.Visibility = Visibility.Hidden;
+                serit.Visibility = Visibility.Visible;
+                Cursor = null;
+            }
             if (!goruntuVar)
             {
                 string yayin = baglanti.YayinDurumu;

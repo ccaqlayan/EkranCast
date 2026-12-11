@@ -258,6 +258,8 @@ class LanSignalingServer(
     bridgePending.remove(clientId)?.complete(false)
     inboundDirect.remove(clientId)?.let { st -> synchronized(st) { st.flushJob?.cancel() } }
     val removed = sessions.remove(clientId)
+    clientTokens.remove(clientId)
+    clientMarks.remove(clientId)
     com.example.data.BoardDirectory.onUnregistered(clientId)
     BroadcastSessionHub.clearBoardInking(clientId)
     if (removed != null) {
@@ -289,13 +291,15 @@ class LanSignalingServer(
     val id = session.clientId
     com.example.data.BoardDirectory.noteClient(id, null, null, com.example.data.BoardRoute.SITE, null, "Site üzerinden")
     val direct = synchronized(admissionLock) {
-      val d = sessions.size + admitting.get() == 0
+      // Site uzerinden bagli bir tahta "Yayindan at" ile cikarildiysa sonraki koprü tahtasi hep onaya duser.
+      val d = sessions.size + admitting.get() == 0 && BRIDGE_MARK !in mustApprove
       if (d) admitting.incrementAndGet()
       d
     }
     if (direct) {
       try {
         registerViewer(session)
+        clientMarks[id] = listOf(BRIDGE_MARK)
       } finally {
         admitting.decrementAndGet()
       }
@@ -313,6 +317,7 @@ class LanSignalingServer(
         bridgeGrace.remove(id)
         AppLog.i("baglanti", "koprü tahta ${shortId(id)} girdi: ayni sayfanin yenilenmesi (oteki koprü baglantisi ayrildi)")
         registerViewer(session)
+        clientMarks[id] = listOf(BRIDGE_MARK)
         return@launch
       }
       admitBridgeAfterGrace(session, grace)
@@ -373,8 +378,10 @@ class LanSignalingServer(
       if (!stillHere) return@run
       if (approved == true) {
         AppLog.i("baglanti", "koprü tahta ${shortId(id)} onaylandi")
+        mustApprove.remove(BRIDGE_MARK)
         runCatching { session.sendText(authOkMessage(issueToken(), approved = true)) }
         registerViewer(session)
+        clientMarks[id] = listOf(BRIDGE_MARK)
       } else {
         AppLog.i("baglanti", "koprü tahta ${shortId(id)} onaylanmadi")
         val reason = if (approved == null) "zaman_asimi" else "reddedildi"
@@ -521,12 +528,15 @@ class LanSignalingServer(
           // Karar ile kayit arasinda (auth_ok gonderilirken) gelen ikinci "ilk" baglanti da onaya dussun diye
           // dogrudan girenler kayit olana kadar [admitting] sayacinda tutulur.
           var seatToken: String? = null
+          // "Yayindan at" ile cikarilan tahta (kimligi, adresi ya da USB kablosu) anahtari olsa da onaya duser.
+          val marks = viewerMarks(call.request.queryParameters["t"], address)
           val direct: Admission = synchronized(admissionLock) {
             val d = admissionDecision(
               keyValid = isKeyValid(accessKey),
               token = approvalToken,
               otherViewers = sessions.size + admitting.get(),
               nowMs = System.currentTimeMillis(),
+              forceApproval = marks.any { it in mustApprove },
             )
             if (d != Admission.NEEDS_APPROVAL) {
               admitting.incrementAndGet()
@@ -561,6 +571,7 @@ class LanSignalingServer(
                 return@webSocket
               }
               AppLog.i("baglanti", "tahta $short tablette onaylandi")
+              mustApprove.removeAll(marks.toSet())
               seatEnter(newToken)
               seatToken = newToken
               send(authOkMessage(newToken, approved = true))
@@ -575,6 +586,8 @@ class LanSignalingServer(
               }
             }
             registerViewer(ktorSession)
+            seatToken?.let { clientTokens[clientId] = it }
+            clientMarks[clientId] = marks
             registered = true
             if (admitHeld) {
               admitting.decrementAndGet()
@@ -628,6 +641,8 @@ class LanSignalingServer(
               send(f)
             }
           }
+          val conn = UsbVideoConn(this, call.request.queryParameters["j"], isLoopbackAddress(address))
+          usbVideoConns.add(conn)
           UsbVideoHub.register(client)
           try {
             for (frame in incoming) {
@@ -636,6 +651,7 @@ class LanSignalingServer(
               }
             }
           } finally {
+            usbVideoConns.remove(conn)
             UsbVideoHub.unregister(client)
             out.close()
             sender.cancel()
@@ -671,10 +687,96 @@ class LanSignalingServer(
    * Giris kurali: bu jetonun tahtasi su an bagli ya da az once ayrildiysa (yenileme, kablo gecisi) dogrudan;
    * tablete hic tahta bagli degilse gecerli anahtar/jetonla dogrudan (ilk baglanan); aksi halde tablette onay.
    */
-  internal fun admissionDecision(keyValid: Boolean, token: String?, otherViewers: Int, nowMs: Long): Admission {
+  internal fun admissionDecision(
+    keyValid: Boolean,
+    token: String?,
+    otherViewers: Int,
+    nowMs: Long,
+    forceApproval: Boolean = false,
+  ): Admission {
+    if (forceApproval) return Admission.NEEDS_APPROVAL
     if (isKnownToken(token) && isSeatActive(token!!, nowMs)) return Admission.DIRECT_RECONNECT
     if (otherViewers <= 0 && (keyValid || isKnownToken(token))) return Admission.DIRECT_FIRST
     return Admission.NEEDS_APPROVAL
+  }
+
+  // ------------------------------------------------------------------ yayindan atma
+
+  /**
+   * Tablette "Yayindan at" ile cikarilan tahtalarin izleri: tahta kimligi ("t:"), adresi ("ip:"), USB kablosu
+   * ("usb") ya da site koprusu. Bu izlerden biriyle gelen baglanti anahtari/jetonu olsa da tablette onaya duser;
+   * tablette onaylaninca iz silinir. Uygulama sureci boyunca tutulur (jetonlar gibi).
+   */
+  private val mustApprove: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+  /** Bagli /ws izleyicisinin koltuk jetonu ve izleri (atilinca hangilerinin gecersiz olacagi). */
+  private val clientTokens = ConcurrentHashMap<String, String>()
+  private val clientMarks = ConcurrentHashMap<String, List<String>>()
+
+  private class UsbVideoConn(val session: DefaultWebSocketServerSession, val token: String?, val loopback: Boolean)
+
+  private val usbVideoConns: MutableSet<UsbVideoConn> = ConcurrentHashMap.newKeySet()
+
+  internal fun viewerMarks(boardId: String?, address: String): List<String> = listOfNotNull(
+    boardId?.trim()?.takeIf { it.isNotEmpty() }?.let { "t:" + it.take(64) },
+    if (isLoopbackAddress(address)) "usb" else "ip:$address",
+  )
+
+  /** Testler icin: bu izlerle gelen baglanti onaya duser mi? */
+  internal fun mustAskFor(marks: List<String>): Boolean = marks.any { it in mustApprove }
+
+  /** Testler icin: bir izleyiciyi atmadan once kaydi (jeton ve izler) elle ayarlar. */
+  internal fun noteViewerForTest(clientId: String, token: String?, marks: List<String>) {
+    token?.let { clientTokens[clientId] = it }
+    clientMarks[clientId] = marks
+  }
+
+  /** Onaylanmis jetonu gecersiz yapar: ayni jetonla gelen tahta artik yeniden baglanma sayilmaz. */
+  internal fun revokeToken(token: String) {
+    approvedTokens.remove(token)
+    synchronized(seats) { seats.remove(token) }
+  }
+
+  /**
+   * Tablette "Yayindan at": tahtanin baglantilari (izleme, WebRTC, USB goruntu) kapanir, jetonu gecersiz olur ve
+   * tahta yeniden baglanmak isterse (anahtari olsa bile) tablette yeniden izin sorulur. Tahtadaki sayfa
+   * "auth_denied/atildi" alir ve kendiliginden yeniden baglanmaz. Atilan baglanti sayisini doner.
+   */
+  fun kickViewers(clientIds: Collection<String>): Int {
+    val revoked = HashSet<String>()
+    var usbKicked = false
+    for (id in clientIds) {
+      val marks = clientMarks[id].orEmpty()
+      mustApprove.addAll(marks)
+      if (id.startsWith(REMOTE_CLIENT_PREFIX)) mustApprove.add(BRIDGE_MARK)
+      if ("usb" in marks) usbKicked = true
+      clientTokens[id]?.let { revoked.add(it) }
+    }
+    // Ayni jetonla acik baska /ws (ayni tahtanin ikinci sekmesi) de cikarilir.
+    val targets = LinkedHashSet(clientIds)
+    for ((id, tok) in clientTokens) if (tok in revoked) targets.add(id)
+    for (tok in revoked) revokeToken(tok)
+    var count = 0
+    for (id in targets) {
+      val outbox = sessions[id] ?: continue
+      count++
+      AppLog.i("baglanti", "tahta ${shortId(id)} tablette yayindan atildi")
+      unregisterViewer(id)
+      val s = outbox.session
+      serverScope.launch {
+        runCatching { s.sendText(KICKED_MESSAGE) }
+        runCatching { s.close() }
+      }
+    }
+    // USB goruntu kanali ayri baglantidir: atilan jetonla (ya da atilan USB tahtasinin jetonsuz) acik olanlar kapanir.
+    for (c in usbVideoConns) {
+      val stale = (c.token != null && c.token in revoked) || (usbKicked && c.loopback && !isSeatConnected(c.token))
+      if (stale) {
+        usbVideoConns.remove(c)
+        serverScope.launch { runCatching { c.session.close(CloseReason(CloseReason.Codes.VIOLATED_POLICY, "atildi")) } }
+      }
+    }
+    return count
   }
 
   private fun isSeatActive(token: String, nowMs: Long): Boolean = synchronized(seats) {
@@ -1116,6 +1218,8 @@ class LanSignalingServer(
     private const val MAX_PENDING_DIRECT_FRAMES = 500
     private const val MAX_DIAG_PER_MINUTE = 60
     private const val BRIDGE_RATE_KEY = "site-kopru"
+    private const val BRIDGE_MARK = "kopru"
+    internal const val KICKED_MESSAGE = """{"type":"auth_denied","reason":"atildi"}"""
 
     /** Koprü sayfasi yenilenince eski baglantinin ayrilmasi bu sure icinde beklenir; sonra tablette onay sorulur. */
     internal const val BRIDGE_RELOAD_GRACE_MS = 2_500L

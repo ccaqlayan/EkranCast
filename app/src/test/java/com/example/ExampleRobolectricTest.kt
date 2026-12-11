@@ -867,6 +867,83 @@ class ExampleRobolectricTest {
   }
 
   @Test
+  fun kick_revokesTokenAndForcesTabletApprovalAgain() {
+    val key = "e2020083f616dd50c04ce5715acd1e21"
+    val board = "0123456789abcdef0123456789abcdef"
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { key })
+    try {
+      val t = 10_000_000L
+      assertEquals(listOf("t:$board", "ip:10.16.73.254"), server.viewerMarks(board, "10.16.73.254"))
+      assertEquals(listOf("usb"), server.viewerMarks(null, "127.0.0.1"))
+
+      // Yanlislikla onaylanmis tahta: jetonu ve koltugu var.
+      val tok = server.issueToken()
+      server.seatEnter(tok, t)
+      server.noteViewerForTest("c1", tok, server.viewerMarks(board, "10.16.73.254"))
+      assertEquals(LanSignalingServer.Admission.DIRECT_RECONNECT, server.admissionDecision(false, tok, 1, t))
+      assertTrue(server.isUsbVideoAuthorized(null, tok, loopback = false))
+
+      server.kickViewers(listOf("c1"))
+
+      // Jeton gecersiz: ne yeniden baglanma ne ilk baglanan sayilir; USB goruntu kanali da kapali.
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(false, tok, 1, t))
+      assertEquals(LanSignalingServer.Admission.NEEDS_APPROVAL, server.admissionDecision(false, tok, 0, t))
+      assertFalse(server.isUsbVideoAuthorized(null, tok, loopback = false))
+      // Ayni tahta (kimligi ya da adresi) anahtarla ve tek basina gelse de tablette onaya duser.
+      assertTrue(server.mustAskFor(server.viewerMarks(board, "10.16.73.99")))
+      assertTrue(server.mustAskFor(server.viewerMarks(null, "10.16.73.254")))
+      assertEquals(
+        LanSignalingServer.Admission.NEEDS_APPROVAL,
+        server.admissionDecision(keyValid = true, token = null, otherViewers = 0, nowMs = t, forceApproval = true),
+      )
+      // Baska tahtalar etkilenmez.
+      assertFalse(server.mustAskFor(server.viewerMarks("ffffffffffffffffffffffffffffffff", "10.16.73.10")))
+      assertFalse(server.mustAskFor(server.viewerMarks(null, "127.0.0.1")))
+    } finally {
+      server.release()
+    }
+  }
+
+  @Test
+  fun kick_bridgeViewerGetsKickedMessageAndNextBridgeBoardNeedsApproval() {
+    val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
+    fun session(id: String, inbox: MutableList<String>) = object : com.example.server.ViewerSession {
+      override val clientId: String = LanSignalingServer.REMOTE_CLIENT_PREFIX + id
+      override suspend fun sendText(raw: String) { inbox.add(raw) }
+    }
+    fun waitUntil(cond: () -> Boolean) {
+      val end = System.currentTimeMillis() + 6000
+      while (!cond() && System.currentTimeMillis() < end) Thread.sleep(20)
+      assertTrue(cond())
+    }
+    fun pendingFor(id: String) = BroadcastSessionHub.pendingViewerRequests.value.firstOrNull { it.id.endsWith(id) }
+    val in1 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val in2 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    val in3 = java.util.Collections.synchronizedList(mutableListOf<String>())
+    try {
+      server.admitBridgeViewer(session("k1", in1))
+      assertEquals(1, server.remoteViewerCount())
+      assertEquals(1, server.kickViewers(listOf(LanSignalingServer.REMOTE_CLIENT_PREFIX + "k1")))
+      assertEquals(0, server.remoteViewerCount())
+      waitUntil { in1.any { it == LanSignalingServer.KICKED_MESSAGE } }
+
+      // Hic tahta bagli degil ama atilan oldugu icin sonraki koprü tahtasi dogrudan girmez: tablette sorulur.
+      server.admitBridgeViewer(session("k2", in2))
+      assertEquals(0, server.remoteViewerCount())
+      waitUntil { pendingFor("k2") != null }
+      server.resolvePendingViewer(pendingFor("k2")!!.id, approved = true)
+      waitUntil { server.remoteViewerCount() == 1 }
+
+      // Onaydan sonra iz silinir: tahta yokken gelen koprü tahtasi yine dogrudan girer.
+      server.unregisterViewer(LanSignalingServer.REMOTE_CLIENT_PREFIX + "k2")
+      server.admitBridgeViewer(session("k3", in3))
+      assertEquals(1, server.remoteViewerCount())
+    } finally {
+      server.release()
+    }
+  }
+
+  @Test
   fun bridgeViewer_secondBoardWaitsForTabletApproval() {
     val server = LanSignalingServer(AnnotationSyncEngine(), accessKeyProvider = { null })
     fun session(id: String, inbox: MutableList<String>) = object : com.example.server.ViewerSession {
