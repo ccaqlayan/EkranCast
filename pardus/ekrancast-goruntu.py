@@ -665,17 +665,28 @@ def hat_sec(Gst, x11):
     return None, denenen
 
 
+def x11_neden(ortam=None, yukle=None):
+    """X11 gommesi kullanilabiliyorsa None, degilse nedeni (sorun giderme icin). Secimi degistirmez."""
+    ortam = os.environ if ortam is None else ortam
+    if ortam.get("XDG_SESSION_TYPE", "").lower() == "wayland":
+        return "Wayland oturumu"
+    if not ortam.get("DISPLAY"):
+        return "DISPLAY tanimli degil"
+    if yukle is None:
+        def yukle(ad, surum):
+            import gi
+            gi.require_version(ad, surum)
+            getattr(__import__("gi.repository", fromlist=[ad]), ad)
+    for ad, surum, paket in (("GstVideo", "1.0", "gir1.2-gst-plugins-base-1.0"), ("GdkX11", "3.0", "gir1.2-gtk-3.0")):
+        try:
+            yukle(ad, surum)
+        except Exception:
+            return "%s tanimi yok (paket %s)" % (ad, paket)
+    return None
+
+
 def x11_mi():
-    if os.environ.get("XDG_SESSION_TYPE", "").lower() == "wayland" or not os.environ.get("DISPLAY"):
-        return False
-    try:
-        import gi
-        gi.require_version("GstVideo", "1.0")
-        gi.require_version("GdkX11", "3.0")
-        from gi.repository import GstVideo, GdkX11  # noqa: F401
-        return True
-    except Exception:
-        return False
+    return x11_neden() is None
 
 
 def hat_sinama():
@@ -685,9 +696,10 @@ def hat_sinama():
         print("GStreamer (python): YOK (%s)" % e)
         print("Hizli goruntuleyici: KULLANILAMAZ (goruntu Chrome'da acilir)")
         return CIKIS_COZUCU_YOK
-    x11 = x11_mi()
+    neden = x11_neden()
+    x11 = neden is None
     secim, denenen = hat_sec(Gst, x11)
-    print("GStreamer %s, X11 gomme: %s" % (Gst.version_string(), "var" if x11 else "yok"))
+    print("GStreamer %s, X11 gomme: %s" % (Gst.version_string(), "var" if x11 else "yok (%s)" % neden))
     for d in denenen:
         print("  " + d)
     if secim:
@@ -1288,6 +1300,18 @@ def sinama(kayit_yolu=None):
     sum(i * i for i in range(200000))
     v = io_.oku()
     bekle(v is None or 0 <= v <= 100, "islemci olcer: 0-100")
+
+    def eksik(yok):
+        def yukle(ad, surum):
+            if ad == yok:
+                raise ValueError(ad)
+        return yukle
+    x = {"DISPLAY": ":0", "XDG_SESSION_TYPE": "x11"}
+    bekle(x11_neden(x, eksik(None)) is None, "x11 nedeni: hepsi var")
+    bekle(x11_neden({"DISPLAY": ":0", "XDG_SESSION_TYPE": "wayland"}, eksik(None)) == "Wayland oturumu"
+          and x11_neden({}, eksik(None)) == "DISPLAY tanimli degil", "x11 nedeni: oturum")
+    bekle("gir1.2-gst-plugins-base-1.0" in x11_neden(x, eksik("GstVideo"))
+          and "GdkX11" in x11_neden(x, eksik("GdkX11")), "x11 nedeni: eksik paket")
 
     if kayit_yolu:
         p = kayit_dosyasi_oku(kayit_yolu)

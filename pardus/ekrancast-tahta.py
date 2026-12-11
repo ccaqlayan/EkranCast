@@ -118,6 +118,33 @@ def yardimciyi_baslat():
         kayit("Kablosuz yardimci baslatilamadi: %s" % e)
 
 
+IZLEYICI_ARALIK_SN = 60.0
+_izleyici_son = [None]
+
+
+def izleyici_baslatilmali(d, son, simdi, aralik=IZLEYICI_ARALIK_SN):
+    """Yardimci "USB izleyicisi calismiyor" diyorsa izleyici yeniden baslatilir (en cok dakikada bir)."""
+    if not d or d.get("usb") or d.get("usbDurum") != "kapali":
+        return False
+    return son is None or simdi - son >= aralik
+
+
+def izleyiciyi_baslat(d):
+    """USB arka plan izleyicisini (ekrancast-usb.sh --arka) ayrik baslatir. Cift calismayi betigin kilidi engeller."""
+    simdi = time.monotonic()
+    if not izleyici_baslatilmali(d, _izleyici_son[0], simdi) or not os.path.isfile(BETIK):
+        return False
+    _izleyici_son[0] = simdi
+    try:
+        subprocess.Popen(["bash", BETIK, "--arka"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        kayit("USB izleyicisi calismiyordu; pencereden yeniden baslatildi")
+        return True
+    except Exception as e:
+        kayit("USB izleyicisi baslatilamadi: %s" % e)
+        return False
+
+
 def goruntuyu_ac(adres, chrome=False):
     """Goruntuyu acar: hizli goruntuleyici (olmazsa Chrome) ya da chrome=True ise dogrudan Chrome. Secimi betik yapar."""
     if not adres or not adres.startswith("http"):
@@ -267,6 +294,12 @@ def sinama(vektor_yolu=None):
     bekle(not kod_yenilensin_mi(g, True, 0, 95, 100) and kod_yenilensin_mi(g, True, 0, 80, 100), "eslesme bitince yenilenir")
     bekle(ip_gecerli("192.168.1.20") and not ip_gecerli("192.168.1") and not ip_gecerli("300.1.1.1"), "adres denetimi")
     bekle(("Exec=\"%s\" --arka" % BETIK) in autostart_icerigi(), "oturum acilisi kisayolu")
+    k = {"usb": False, "usbDurum": "kapali"}
+    bekle(izleyici_baslatilmali(k, None, 5.0), "izleyici kapali: baslatilir")
+    bekle(not izleyici_baslatilmali(k, 5.0, 30.0) and izleyici_baslatilmali(k, 5.0, 66.0), "izleyici en cok dakikada bir")
+    bekle(not izleyici_baslatilmali({"usb": False, "usbDurum": "yok"}, None, 5.0)
+          and not izleyici_baslatilmali({"usb": True, "usbDurum": "kapali"}, None, 5.0)
+          and not izleyici_baslatilmali(None, None, 5.0), "izleyici calisiyorsa dokunulmaz")
     print("SONUC: hepsi gecti" if not hata else "SONUC: %d sinama kaldi" % len(hata))
     return 0 if not hata else 1
 
@@ -565,6 +598,8 @@ window.ekrancast, window.ekrancast.background { background-color: %(ZEMIN)s; col
                 d = api_get("/api/durum", 2.0)
                 if d is None:
                     yardimciyi_baslat()
+                else:
+                    izleyiciyi_baslat(d)
                 GLib.idle_add(self.ciz, d)
                 time.sleep(1.0 if self.gorunur else 2.0)
 

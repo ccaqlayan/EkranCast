@@ -224,8 +224,13 @@ run_daemon() {
     exit 0 # zaten calisiyor
   fi
   log "Arka plan izleyicisi basladi (yerel port ${LOCAL_PORT})"
+  # Izleyici neden kapandi? Karsilama penceresi "USB izleyicisi calismiyor" gosterirse nedeni kayitta olsun.
+  trap 'log "Arka plan izleyicisi kapandi (cikis kodu $?)"' EXIT
+  trap 'log "Arka plan izleyicisi TERM sinyaliyle durduruldu"; exit 143' TERM
+  trap 'log "Arka plan izleyicisi INT sinyaliyle durduruldu"; exit 130' INT
   start_wireless_if_needed
   if ! ensure_adb; then
+    log "adb hazirlanamadi (indirme ya da acma basarisiz); izleyici duruyor"
     notify "adb indirilemedi. İnternet bağlantısını kontrol edip programı yeniden açın."
     exit 1
   fi
@@ -468,7 +473,7 @@ PY
     echo "ekrancast-goruntu.py: YOK"
   fi
   echo "Ses araclari: pacat=$(command -v pacat >/dev/null && echo var || echo yok) aplay=$(command -v aplay >/dev/null && echo var || echo yok)"
-  echo "libavcodec: $(ldconfig -p 2>/dev/null | grep -c 'libavcodec.so') kayit"
+  echo "libavcodec: $({ /sbin/ldconfig -p 2>/dev/null || ldconfig -p 2>/dev/null; } | grep -c 'libavcodec.so') kayit"
   echo "VA-API: $(ls /usr/lib/x86_64-linux-gnu/dri/ 2>/dev/null | grep -c '_drv_video.so') surucu"
   if command -v lspci >/dev/null 2>&1; then
     echo "Ekran karti: $(lspci 2>/dev/null | grep -iE 'vga|3d|display' | head -n 2 | tr '\n' ' ')"
