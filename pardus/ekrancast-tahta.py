@@ -118,27 +118,34 @@ def yardimciyi_baslat():
         kayit("Kablosuz yardimci baslatilamadi: %s" % e)
 
 
-IZLEYICI_ARALIK_SN = 60.0
+# Izleyici hep kapaniyorsa (orn. adb indirilemiyor) her dakika denenmez: 1, 5, 15 dk arayla en cok 5 kez.
+IZLEYICI_ARALIKLAR_SN = (60.0, 300.0, 900.0)
+IZLEYICI_EN_COK = 5
 _izleyici_son = [None]
+_izleyici_deneme = [0]
 
 
-def izleyici_baslatilmali(d, son, simdi, aralik=IZLEYICI_ARALIK_SN):
-    """Yardimci "USB izleyicisi calismiyor" diyorsa izleyici yeniden baslatilir (en cok dakikada bir)."""
-    if not d or d.get("usb") or d.get("usbDurum") != "kapali":
+def izleyici_baslatilmali(d, son, simdi, deneme=0):
+    """Yardimci "USB izleyicisi calismiyor" diyorsa izleyici yeniden baslatilir (artan arayla, sinirli sayida)."""
+    if not d or d.get("usb") or d.get("usbDurum") != "kapali" or deneme >= IZLEYICI_EN_COK:
         return False
-    return son is None or simdi - son >= aralik
+    if son is None:
+        return True
+    return simdi - son >= IZLEYICI_ARALIKLAR_SN[min(deneme - 1, len(IZLEYICI_ARALIKLAR_SN) - 1)] if deneme else True
 
 
 def izleyiciyi_baslat(d):
     """USB arka plan izleyicisini (ekrancast-usb.sh --arka) ayrik baslatir. Cift calismayi betigin kilidi engeller."""
     simdi = time.monotonic()
-    if not izleyici_baslatilmali(d, _izleyici_son[0], simdi) or not os.path.isfile(BETIK):
+    if not izleyici_baslatilmali(d, _izleyici_son[0], simdi, _izleyici_deneme[0]) or not os.path.isfile(BETIK):
         return False
     _izleyici_son[0] = simdi
+    _izleyici_deneme[0] += 1
     try:
+        # EKRANCAST_OTOMATIK: kendiliginden baslatilan izleyici adb hatasinda ekrana bildirim cikarmaz (yalniz kayit).
         subprocess.Popen(["bash", BETIK, "--arka"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
-        kayit("USB izleyicisi calismiyordu; pencereden yeniden baslatildi")
+                         stderr=subprocess.DEVNULL, start_new_session=True, env=dict(os.environ, EKRANCAST_OTOMATIK="1"))
+        kayit("USB izleyicisi calismiyordu; pencereden yeniden baslatildi (%d. deneme)" % _izleyici_deneme[0])
         return True
     except Exception as e:
         kayit("USB izleyicisi baslatilamadi: %s" % e)
@@ -296,7 +303,11 @@ def sinama(vektor_yolu=None):
     bekle(("Exec=\"%s\" --arka" % BETIK) in autostart_icerigi(), "oturum acilisi kisayolu")
     k = {"usb": False, "usbDurum": "kapali"}
     bekle(izleyici_baslatilmali(k, None, 5.0), "izleyici kapali: baslatilir")
-    bekle(not izleyici_baslatilmali(k, 5.0, 30.0) and izleyici_baslatilmali(k, 5.0, 66.0), "izleyici en cok dakikada bir")
+    bekle(not izleyici_baslatilmali(k, 5.0, 30.0, 1) and izleyici_baslatilmali(k, 5.0, 66.0, 1), "izleyici en cok dakikada bir")
+    bekle(not izleyici_baslatilmali(k, 5.0, 200.0, 2) and izleyici_baslatilmali(k, 5.0, 306.0, 2)
+          and not izleyici_baslatilmali(k, 5.0, 600.0, 3) and izleyici_baslatilmali(k, 5.0, 906.0, 4),
+          "izleyici: artan aralik (1, 5, 15 dk)")
+    bekle(not izleyici_baslatilmali(k, 5.0, 99999.0, IZLEYICI_EN_COK), "izleyici: en cok 5 deneme")
     bekle(not izleyici_baslatilmali({"usb": False, "usbDurum": "yok"}, None, 5.0)
           and not izleyici_baslatilmali({"usb": True, "usbDurum": "kapali"}, None, 5.0)
           and not izleyici_baslatilmali(None, None, 5.0), "izleyici calisiyorsa dokunulmaz")

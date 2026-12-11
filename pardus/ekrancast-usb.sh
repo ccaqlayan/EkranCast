@@ -231,7 +231,8 @@ run_daemon() {
   start_wireless_if_needed
   if ! ensure_adb; then
     log "adb hazirlanamadi (indirme ya da acma basarisiz); izleyici duruyor"
-    notify "adb indirilemedi. İnternet bağlantısını kontrol edip programı yeniden açın."
+    # Karsilama penceresinin kendiliginden yeniden baslattigi izleyici derste ekrana tekrar tekrar bildirim cikarmasin.
+    [ "${EKRANCAST_OTOMATIK:-}" = "1" ] || notify "adb indirilemedi. İnternet bağlantısını kontrol edip programı yeniden açın."
     exit 1
   fi
   "$ADB" start-server >/dev/null 2>&1

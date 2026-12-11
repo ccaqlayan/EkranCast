@@ -194,12 +194,14 @@ object BroadcastSessionHub {
     _pendingViewerRequests.update { list -> list.map { if (it.id == clientId) it.copy(boardName = name) else it } }
   }
 
-  fun approveViewer(id: String) {
+  /** Dokunus yok sayildiysa false (soru acik kalir). */
+  fun approveViewer(id: String): Boolean {
     if (!approvalTapAllowed(id)) {
       AppLog.i("baglanti", "onay dokunusu yok sayildi: soru yeni acildi (0,8 sn)")
-      return
+      return false
     }
     lanServer.resolvePendingViewer(id, approved = true)
+    return true
   }
 
   fun rejectViewer(id: String) {

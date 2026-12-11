@@ -301,7 +301,8 @@ class ViewerApprovalReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val id = intent.getStringExtra(ViewerApprovalPrompter.EXTRA_REQUEST_ID) ?: return
     when (intent.action) {
-      ViewerApprovalPrompter.ACTION_APPROVE -> BroadcastSessionHub.approveViewer(id)
+      // Yok sayilan "Izin ver" dokunusunda bildirim kalir; yoksa istek bekler ama soru gorunmez.
+      ViewerApprovalPrompter.ACTION_APPROVE -> if (!BroadcastSessionHub.approveViewer(id)) return
       ViewerApprovalPrompter.ACTION_REJECT -> BroadcastSessionHub.rejectViewer(id)
     }
     ViewerApprovalPrompter.cancelNotification(context)
