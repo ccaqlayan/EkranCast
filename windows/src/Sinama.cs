@@ -59,6 +59,16 @@ namespace EkranCastUsb
         {
             bool anahtar;
             long pts;
+            OlcumKutulari.Kutu[] ok = OlcumKutulari.Hesapla("Wi-Fi 10.0.0.5", 30, 30, 4.26, 10, 20, 3.5, 0, 0, 23);
+            Bekle(ok.Length == 8 && ok[1].Deger == "30 / 30" && ok[2].Deger == "4,3" && ok[3].Deger == "10 ms" &&
+                  ok[7].Deger == "%23" && Array.TrueForAll(ok, x => x.Seviye == 0), "ölçüm kartı: normal değerler");
+            ok = OlcumKutulari.Hesapla("USB kablo", 30, 10, 4, 300, 400, 30, 2, 3, 90);
+            Bekle(ok[1].Seviye == 1 && ok[3].Seviye == 2 && ok[4].Seviye == 1 && ok[6].Seviye == 2 && ok[7].Seviye == 2,
+                  "ölçüm kartı: sorunlu değerler renkli");
+            ok = OlcumKutulari.Hesapla("Wi-Fi", 4, 4, 0.1, -1, 488, 0, 0, 0, -1);
+            Bekle(ok[4].Seviye == 0 && ok[3].Deger == "–" && ok[7].Deger == "–" && OlcumKutulari.DurgunEkran(4, 0.1) &&
+                  !OlcumKutulari.DurgunEkran(30, 4) && !OlcumKutulari.DurgunEkran(0, 0), "ölçüm kartı: durgun ekran");
+
             var vc = new byte[] { 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 0, 0, 1, 0x65 };
             Bekle(VideoCercevesi.Coz(vc, out anahtar, out pts) && anahtar && pts == 0x0102, "görüntü çerçevesi başlığı (anahtar, pts)");
             vc[0] = 0;

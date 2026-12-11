@@ -75,7 +75,7 @@ KARŞILAMA PENCERESİ
 - Alttaki Ayarlar: görüntüyü tam ekran (kiosk) açma, Windows açılınca başlatma, programı kaldırma.
 - Alttaki Sorun giderme: uygunluk denemesini pencerede çalıştırır; sonucun fotoğrafını gönderebilirsiniz.
 - Görüntü EkranCast'in kendi hızlı görüntüleyicisinde açılır (Windows'un H.264 çözücüsü; Chrome gerekmez).
-  Üstteki şeritte "Chrome'da aç", "Ölçüm" (F2), "Küçült" ve "Kapat" vardır; Esc kapatır.
+  Üstteki şeritte "Chrome'da aç", "Ölçüm" (ölçüm kartını açar/kapatır), "Küçült" ve "Kapat" vardır; Esc kapatır.
 - Yedek yol: tablet kartlarındaki "Chrome'da" ve USB şeridindeki "Chrome'da aç" düğmeleri görüntüyü Chrome'da açar.
   Hızlı görüntüleyici açılamazsa görüntü kendiliğinden Chrome'da açılır. Her zaman Chrome isterseniz:
   Ayarlar > "Görüntüyü Chrome'da aç" (ya da simge menüsünde aynı seçenek).

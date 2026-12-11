@@ -562,6 +562,57 @@ def hat_olustur(Gst, cozucu_adi, cikis_adi):
     return {"hat": hat, "src": src, "cikis": cikis, "cozucu": cozucu_adi, "cikis_adi": cikis_adi}
 
 
+# ---------------------------------------------------------------- olcum karti
+def _sayi(x, basamak=1):
+    """Turkce ondalik: 0,1"""
+    return ("%." + str(basamak) + "f") % x if basamak else "%d" % x
+
+
+def olcum_kutulari(o):
+    """Olcum kartindaki kutucuklar: [(anahtar, deger, aciklama, seviye)]; seviye "", "uyari" ya da "kotu".
+    o: baglanti, gelen, gosterilen, mbit, rtt, dalga, atlanan, hata, cozucu, cikis, islemci (None = bilinmiyor)."""
+    cizim = "işlemciyle çizim" if o["cikis"] in ("gtksink", "appsink") else "ekran kartıyla çizim"
+    rtt = o["rtt"]
+    kutular = [
+        ("baglanti", o["baglanti"], "bağlantı", ""),
+        ("kare", "%d / %d" % (o["gelen"], o["gosterilen"]), "gelen / gösterilen kare/sn",
+         "uyari" if o["gelen"] >= 5 and o["gosterilen"] < o["gelen"] * 0.8 else ""),
+        ("veri", _sayi(o["mbit"]).replace(".", ","), "veri (Mbit/sn)", ""),
+        ("rtt", ("%d ms" % rtt) if rtt is not None and rtt >= 0 else "–", "gidiş-dönüş",
+         "kotu" if rtt is not None and rtt > 250 else "uyari" if rtt is not None and rtt > 100 else ""),
+        ("dalga", "%d ms" % o["dalga"], "gecikme dalgası", "uyari" if o["dalga"] > 150 and o["gelen"] >= 8 else ""),
+        ("hata", "%d / %d" % (o["atlanan"], o["hata"]), "atlanan / hata", "kotu" if o["hata"] > 0 else ""),
+        ("yol", o["cozucu"], cizim + " (" + o["cikis"] + ")", ""),
+        ("islemci", ("%%%d" % o["islemci"]) if o["islemci"] is not None else "–", "işlemci (tüm çekirdekler)",
+         "kotu" if (o["islemci"] or 0) > 85 else "uyari" if (o["islemci"] or 0) > 60 else ""),
+    ]
+    return kutular
+
+
+def durgun_ekran_mi(gelen, mbit):
+    """Tablet ekrani durgunken az kare gonderir; olcumdeki yuksek gecikme dalgasi o zaman yaniltici olabilir."""
+    return 0 < gelen < 8 and mbit < 0.5
+
+
+class IslemciOlcer(object):
+    """Bu surecin (tum is parcaciklari) islemci kullanimi, tum cekirdeklerin yuzdesi olarak."""
+
+    def __init__(self):
+        self.cekirdek = max(1, os.cpu_count() or 1)
+        self.onceki = None
+
+    def oku(self):
+        try:
+            t = os.times()
+            simdi = (time.monotonic(), t.user + t.system)
+        except Exception:
+            return None
+        o, self.onceki = self.onceki, simdi
+        if o is None or simdi[0] - o[0] <= 0:
+            return None
+        return max(0, min(100, int(round((simdi[1] - o[1]) / (simdi[0] - o[0]) / self.cekirdek * 100))))
+
+
 def cairo_var():
     try:
         import cairo  # noqa: F401
@@ -689,7 +740,17 @@ def pencere_calistir(adres_metni):
         .serit { background-color: #0f172a; padding: 6px 12px; }
         .serit label { color: #e5edf7; font-size: 15pt; }
         .serit label.hata { color: #fca5a5; }
-        .serit label.olcum { font-family: monospace; font-size: 11pt; color: #e5edf7; }
+        .olcum-kart { background-color: rgba(15, 23, 42, 0.92); border-radius: 20px; padding: 16px 22px;
+                      border: 1px solid rgba(148, 163, 184, 0.35); }
+        .olcum-kart label.baslik { color: #ffffff; font-size: 17pt; font-weight: bold; }
+        .olcum-kart label.not { color: #fde68a; font-size: 13pt; }
+        .olcum-kart .kutu { background-color: rgba(30, 41, 59, 0.9); border-radius: 14px; padding: 10px 16px; }
+        .olcum-kart label.deger { color: #ffffff; font-size: 24pt; font-weight: bold; }
+        .olcum-kart label.deger.uyari { color: #fde68a; }
+        .olcum-kart label.deger.kotu { color: #fca5a5; }
+        .olcum-kart label.aciklama { color: #94a3b8; font-size: 12pt; }
+        .olcum-kart button { background-image: none; background-color: #1e293b; color: #ffffff; border: none;
+                             border-radius: 12px; padding: 8px 22px; font-size: 18pt; }
         .serit button { background-image: none; background-color: #1e293b; color: #ffffff; border: none;
                         border-radius: 9px; padding: 10px 18px; font-size: 15pt; margin-left: 8px; }
         .serit button.vurgu { background-color: #00e5ff; color: #00141a; }
@@ -714,12 +775,52 @@ def pencere_calistir(adres_metni):
     serit = Gtk.Box(spacing=8)
     serit.get_style_context().add_class("serit")
     durum_yazi = Gtk.Label(label="Bağlanılıyor…", xalign=0.0)
-    durum_yazi.set_line_wrap(True)
+    try:
+        gi.require_version("Pango", "1.0")
+        from gi.repository import Pango
+        durum_yazi.set_ellipsize(Pango.EllipsizeMode.END)  # uzun durum yazisi dugmeleri itmesin
+    except Exception:
+        durum_yazi.set_line_wrap(True)
     serit.pack_start(durum_yazi, True, True, 0)
-    olcum_yazi = Gtk.Label(label="", xalign=0.0)
-    olcum_yazi.get_style_context().add_class("olcum")
-    olcum_yazi.set_no_show_all(True)
-    serit.pack_start(olcum_yazi, False, False, 0)
+
+    # Olcum karti: dokunmatik, buyuk yazili; ust serit gizlense de acik kalir (tahtada klavye/F2 yok).
+    olcum_kart = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+    olcum_kart.get_style_context().add_class("olcum-kart")
+    olcum_kart.set_halign(Gtk.Align.CENTER)
+    olcum_kart.set_valign(Gtk.Align.END)
+    olcum_kart.set_margin_bottom(24)
+    olcum_kart.set_no_show_all(True)
+    kart_ust = Gtk.Box(spacing=16)
+    kart_baslik = Gtk.Label(label="Ölçüm (her saniye)", xalign=0.0)
+    kart_baslik.get_style_context().add_class("baslik")
+    kart_ust.pack_start(kart_baslik, False, False, 0)
+    kart_not = Gtk.Label(label="", xalign=0.0)
+    kart_not.get_style_context().add_class("not")
+    kart_ust.pack_start(kart_not, True, True, 0)
+    kart_kapat = Gtk.Button(label="✕")
+    kart_kapat.set_can_focus(False)
+    kart_ust.pack_end(kart_kapat, False, False, 0)
+    olcum_kart.pack_start(kart_ust, False, False, 0)
+    kart_izgara = Gtk.Grid(column_spacing=12, row_spacing=12)
+    kart_izgara.set_column_homogeneous(True)
+    olcum_kart.pack_start(kart_izgara, False, False, 0)
+    kart_degerler = {}
+    for i, (anahtar, _d, aciklama, _s) in enumerate(olcum_kutulari({
+            "baglanti": "", "gelen": 0, "gosterilen": 0, "mbit": 0.0, "rtt": None, "dalga": 0, "atlanan": 0,
+            "hata": 0, "cozucu": secim[0], "cikis": secim[1], "islemci": None})):
+        kutu = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+        kutu.get_style_context().add_class("kutu")
+        deger = Gtk.Label(label="–", xalign=0.0)
+        deger.get_style_context().add_class("deger")
+        acik = Gtk.Label(label=aciklama, xalign=0.0)
+        acik.get_style_context().add_class("aciklama")
+        kutu.pack_start(deger, False, False, 0)
+        kutu.pack_start(acik, False, False, 0)
+        kart_izgara.attach(kutu, i % 4, i // 4, 1, 1)
+        kart_degerler[anahtar] = (deger, acik)
+    for c in olcum_kart.get_children():
+        c.show_all()
+
     seritte = Gtk.Revealer()
     seritte.add(serit)
     seritte.set_reveal_child(True)
@@ -752,10 +853,12 @@ def pencere_calistir(adres_metni):
         bitir(CIKIS_NORMAL)
 
     def olcum_degistir():
-        if olcum_yazi.get_visible():
-            olcum_yazi.hide()
+        if olcum_kart.get_visible():
+            olcum_kart.hide()
         else:
-            olcum_yazi.show()
+            olcum_kart.show()
+
+    kart_kapat.connect("clicked", lambda _b: olcum_kart.hide())
 
     for metin, is_, vurgu in (("Chrome'da aç", chromda_ac, False), ("Ölçüm", olcum_degistir, False),
                               ("Küçült", pencere.iconify, False), ("Kapat", lambda: bitir(CIKIS_NORMAL), True)):
@@ -779,7 +882,17 @@ def pencere_calistir(adres_metni):
     alan.get_style_context().add_class("ekrancast-video")
     alan.set_hexpand(True)
     alan.set_vexpand(True)
-    kok.pack_start(alan, True, True, 0)
+    if gomulu_x11:
+        # Gomulu X penceresi GTK katmanlarinin ustunde kalir: kart goruntunun altina yerlesir.
+        kok.pack_start(alan, True, True, 0)
+        olcum_kart.set_margin_top(8)
+        olcum_kart.set_margin_bottom(8)
+        kok.pack_start(olcum_kart, False, False, 0)
+    else:
+        katman = Gtk.Overlay()
+        katman.add(alan)
+        katman.add_overlay(olcum_kart)
+        kok.pack_start(katman, True, True, 0)
 
     def alan_ciz(w, cr):
         gen, yuk = w.get_allocated_width(), w.get_allocated_height()
@@ -964,6 +1077,7 @@ def pencere_calistir(adres_metni):
 
     # ---- saniyelik is: durum seridi, olcum, bekci
     onceki = {"alinan": 0, "gosterilen": 0, "bayt": 0, "kayit": 0}
+    islemci_olcer = IslemciOlcer()
     bekci = {"alinan": -1, "gosterilen": -1, "sn": 0}
 
     def saniyelik():
@@ -994,11 +1108,25 @@ def pencere_calistir(adres_metni):
         bs = olcum["birikme_sayi"]
         birikme = int(olcum["birikme_toplam"] / bs / 1000) if bs else 0
         olcum["birikme_toplam"], olcum["birikme_sayi"] = 0.0, 0
+        islemci = islemci_olcer.oku()
+        gelen, gosterilen_sn, mbit = al - onceki["alinan"], gs - onceki["gosterilen"], (by - onceki["bayt"]) * 8 / 1e6
         satir = ("alınan %d/sn  gösterilen %d/sn  veri %.1f Mbit/sn  birikme %d ms  gidiş-dönüş %d ms  "
-                 "atlanan %d  hata %d  %s+%s" % (al - onceki["alinan"], gs - onceki["gosterilen"],
-                                                 (by - onceki["bayt"]) * 8 / 1e6, birikme, bag.rtt,
-                                                 olcum["atlanan"], olcum["hata"], secim[0], secim[1]))
-        olcum_yazi.set_text(satir)
+                 "atlanan %d  hata %d  %s+%s  işlemci %s" % (gelen, gosterilen_sn, mbit, birikme, bag.rtt,
+                                                           olcum["atlanan"], olcum["hata"], secim[0], secim[1],
+                                                           ("%%%d" % islemci) if islemci is not None else "-"))
+        if olcum_kart.get_visible():
+            for anahtar, deger, _a, seviye in olcum_kutulari({
+                    "baglanti": "USB kablo" if adres["usb"] else "Wi-Fi " + adres["host"], "gelen": gelen,
+                    "gosterilen": gosterilen_sn, "mbit": mbit, "rtt": bag.rtt, "dalga": birikme,
+                    "atlanan": olcum["atlanan"], "hata": olcum["hata"], "cozucu": secim[0], "cikis": secim[1],
+                    "islemci": islemci}):
+                etiket = kart_degerler[anahtar][0]
+                etiket.set_text(deger)
+                ctx = etiket.get_style_context()
+                for s in ("uyari", "kotu"):
+                    (ctx.add_class if s == seviye else ctx.remove_class)(s)
+            kart_not.set_text("Ekran durgun: tablet az kare gönderir, bu normaldir." if durgun_ekran_mi(gelen, mbit)
+                              else "")
         onceki["kayit"] += 1
         if onceki["kayit"] >= 15 and goruntu_var:
             onceki["kayit"] = 0
@@ -1139,6 +1267,27 @@ def sinama(kayit_yolu=None):
         jeton_yaz("h:1", "J1", "A1", y)
         jeton_yaz("h:1", None, "A2", y)
         bekle(jeton_oku("h:1", y) == ("J1", "A2"), "jeton deposu: yaz/oku")
+
+    o = {"baglanti": "Wi-Fi 10.0.0.5", "gelen": 30, "gosterilen": 30, "mbit": 4.25, "rtt": 10, "dalga": 20,
+         "atlanan": 0, "hata": 0, "cozucu": "avdec_h264", "cikis": "gtksink", "islemci": 23}
+    k = {a: (d, ac, s) for a, d, ac, s in olcum_kutulari(o)}
+    bekle(len(k) == 8 and k["kare"][0] == "30 / 30" and k["veri"][0] == "4,2" and k["rtt"][0] == "10 ms"
+          and k["islemci"][0] == "%23" and all(v[2] == "" for v in k.values()), "olcum karti: normal degerler")
+    bekle("işlemciyle" in k["yol"][1] and "ekran kartıyla" in dict((a, ac) for a, d, ac, s in olcum_kutulari(
+        dict(o, cikis="xvimagesink")))["yol"], "olcum karti: cizim yolu aciklamasi")
+    o2 = dict(o, gosterilen=10, rtt=300, hata=2, islemci=90, dalga=400)
+    k2 = {a: s for a, d, ac, s in olcum_kutulari(o2)}
+    bekle(k2["kare"] == "uyari" and k2["rtt"] == "kotu" and k2["hata"] == "kotu" and k2["islemci"] == "kotu"
+          and k2["dalga"] == "uyari", "olcum karti: sorunlu degerler renkli")
+    k3 = {a: (d, s) for a, d, ac, s in olcum_kutulari(dict(o, gelen=4, gosterilen=4, mbit=0.1, dalga=488,
+                                                             rtt=-1, islemci=None))}
+    bekle(k3["dalga"][1] == "" and k3["rtt"][0] == "–" and k3["islemci"][0] == "–" and durgun_ekran_mi(4, 0.1)
+          and not durgun_ekran_mi(30, 4.0) and not durgun_ekran_mi(0, 0.0), "olcum karti: durgun ekran")
+    io_ = IslemciOlcer()
+    bekle(io_.oku() is None, "islemci olcer: ilk okuma bos")
+    sum(i * i for i in range(200000))
+    v = io_.oku()
+    bekle(v is None or 0 <= v <= 100, "islemci olcer: 0-100")
 
     if kayit_yolu:
         p = kayit_dosyasi_oku(kayit_yolu)

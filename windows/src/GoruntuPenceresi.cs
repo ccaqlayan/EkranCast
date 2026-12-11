@@ -64,6 +64,47 @@ namespace EkranCastUsb
         }
     }
 
+    /// <summary>Ölçüm kartındaki kutucuklar (değer, açıklama, seviye: 0 normal, 1 uyarı, 2 sorun). Saf; sınamalarda denenir.</summary>
+    static class OlcumKutulari
+    {
+        public sealed class Kutu
+        {
+            public string Deger, Aciklama;
+            public int Seviye;
+        }
+
+        static readonly System.Globalization.CultureInfo Tr = new System.Globalization.CultureInfo("tr-TR");
+
+        static Kutu K(string d, string a, int s)
+        {
+            return new Kutu { Deger = d, Aciklama = a, Seviye = s };
+        }
+
+        /// <param name="rtt">-1: bilinmiyor</param>
+        /// <param name="islemci">-1: bilinmiyor</param>
+        public static Kutu[] Hesapla(string baglanti, long gelen, long gosterilen, double mbit, int rtt, long dalga,
+            double cozmeMs, long atlanan, long hata, int islemci)
+        {
+            return new[]
+            {
+                K(baglanti, "bağlantı", 0),
+                K(gelen + " / " + gosterilen, "gelen / gösterilen kare/sn", gelen >= 5 && gosterilen < gelen * 0.8 ? 1 : 0),
+                K(mbit.ToString("0.0", Tr), "veri (Mbit/sn)", 0),
+                K(rtt >= 0 ? rtt + " ms" : "–", "gidiş-dönüş", rtt > 250 ? 2 : rtt > 100 ? 1 : 0),
+                K(dalga + " ms", "gecikme dalgası", dalga > 150 && gelen >= 8 ? 1 : 0),
+                K(cozmeMs.ToString("0.0", Tr) + " ms", "çözme süresi (kare başına)", cozmeMs > 25 ? 1 : 0),
+                K(atlanan + " / " + hata, "atlanan / hata", hata > 0 ? 2 : 0),
+                K(islemci >= 0 ? "%" + islemci : "–", "işlemci (tüm çekirdekler)", islemci > 85 ? 2 : islemci > 60 ? 1 : 0),
+            };
+        }
+
+        /// <summary>Tablet ekranı durgunken az kare gönderir; gecikme dalgası o an yanıltıcı olabilir.</summary>
+        public static bool DurgunEkran(long gelen, double mbit)
+        {
+            return gelen > 0 && gelen < 8 && mbit < 0.5;
+        }
+    }
+
     sealed class NvKare
     {
         public byte[] Veri;
@@ -118,8 +159,13 @@ namespace EkranCastUsb
         WriteableBitmap bit;
         readonly TextBlock durumYazi = new TextBlock();
         readonly Border durumKutu = new Border();
-        readonly TextBlock olcumYazi = new TextBlock();
         readonly Border olcumKutu = new Border();
+        readonly TextBlock[] kartDeger = new TextBlock[8];
+        readonly TextBlock kartNot = new TextBlock();
+        readonly TextBlock kartBilgi = new TextBlock();
+        readonly Process buSurec = Process.GetCurrentProcess();
+        TimeSpan sonIslemciZamani;
+        long sonIslemciTik;
         readonly Border serit = new Border();
         DateTime seritSon = DateTime.Now;
         string sonDurum = "Bağlanılıyor…";
@@ -165,18 +211,72 @@ namespace EkranCastUsb
             durumKutu.VerticalAlignment = VerticalAlignment.Center;
             kok.Children.Add(durumKutu);
 
-            olcumYazi.Foreground = Brushes.White;
-            olcumYazi.FontFamily = new FontFamily("Consolas");
-            olcumYazi.FontSize = 16;
-            olcumKutu.Child = olcumYazi;
-            olcumKutu.Background = new SolidColorBrush(Color.FromArgb(200, 0, 0, 0));
-            olcumKutu.Padding = new Thickness(12, 8, 12, 8);
-            olcumKutu.CornerRadius = new CornerRadius(8);
-            olcumKutu.Margin = new Thickness(16);
-            olcumKutu.HorizontalAlignment = HorizontalAlignment.Left;
+            // Ölçüm kartı: dokunmatik, büyük yazılı; üst şerit gizlense de açık kalır (tahtada klavye/F2 yok).
+            var kart = new StackPanel();
+            var ust = new DockPanel();
+            ust.LastChildFill = true;
+            ust.Margin = new Thickness(0, 0, 0, 12);
+            var kapat = Dugme("✕", delegate { olcumKutu.Visibility = Visibility.Collapsed; }, false);
+            kapat.FontSize = 22;
+            DockPanel.SetDock(kapat, Dock.Right);
+            ust.Children.Add(kapat);
+            var baslik = new TextBlock();
+            baslik.Text = "Ölçüm (her saniye)";
+            baslik.Foreground = Brushes.White;
+            baslik.FontSize = 24;
+            baslik.FontWeight = FontWeights.Bold;
+            baslik.VerticalAlignment = VerticalAlignment.Center;
+            baslik.Margin = new Thickness(0, 0, 18, 0);
+            DockPanel.SetDock(baslik, Dock.Left);
+            ust.Children.Add(baslik);
+            var bilgiler = new StackPanel();
+            bilgiler.VerticalAlignment = VerticalAlignment.Center;
+            kartBilgi.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+            kartBilgi.FontSize = 16;
+            kartNot.Foreground = new SolidColorBrush(Color.FromRgb(253, 230, 138));
+            kartNot.FontSize = 17;
+            bilgiler.Children.Add(kartBilgi);
+            bilgiler.Children.Add(kartNot);
+            ust.Children.Add(bilgiler);
+            kart.Children.Add(ust);
+            var izgara = new System.Windows.Controls.Primitives.UniformGrid();
+            izgara.Columns = 4;
+            OlcumKutulari.Kutu[] ilk = OlcumKutulari.Hesapla("", 0, 0, 0, -1, 0, 0, 0, 0, -1);
+            for (int i = 0; i < ilk.Length; i++)
+            {
+                var kutu = new Border();
+                kutu.Background = new SolidColorBrush(Kart);
+                kutu.CornerRadius = new CornerRadius(14);
+                kutu.Padding = new Thickness(18, 10, 18, 10);
+                kutu.Margin = new Thickness(6);
+                var ic = new StackPanel();
+                kartDeger[i] = new TextBlock();
+                kartDeger[i].Text = "–";
+                kartDeger[i].Foreground = Brushes.White;
+                kartDeger[i].FontSize = 34;
+                kartDeger[i].FontWeight = FontWeights.Bold;
+                var acik = new TextBlock();
+                acik.Text = ilk[i].Aciklama;
+                acik.Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184));
+                acik.FontSize = 16;
+                ic.Children.Add(kartDeger[i]);
+                ic.Children.Add(acik);
+                kutu.Child = ic;
+                izgara.Children.Add(kutu);
+            }
+            kart.Children.Add(izgara);
+            olcumKutu.Child = kart;
+            olcumKutu.Background = new SolidColorBrush(Color.FromArgb(235, Zemin.R, Zemin.G, Zemin.B));
+            olcumKutu.BorderBrush = new SolidColorBrush(Color.FromArgb(90, 148, 163, 184));
+            olcumKutu.BorderThickness = new Thickness(1);
+            olcumKutu.Padding = new Thickness(22, 16, 22, 16);
+            olcumKutu.CornerRadius = new CornerRadius(20);
+            olcumKutu.Margin = new Thickness(24);
+            olcumKutu.MaxWidth = 1400;
+            olcumKutu.HorizontalAlignment = HorizontalAlignment.Center;
             olcumKutu.VerticalAlignment = VerticalAlignment.Bottom;
-            olcumKutu.Visibility = Visibility.Collapsed;
-            olcumKutu.IsHitTestVisible = false;
+            // Geliştirme: EKRANCAST_OLCUM=1 ise kart açık başlar (ekran görüntüsüyle denetim için).
+            olcumKutu.Visibility = Environment.GetEnvironmentVariable("EKRANCAST_OLCUM") == "1" ? Visibility.Visible : Visibility.Collapsed;
             kok.Children.Add(olcumKutu);
 
             var dugmeler = new StackPanel();
@@ -629,17 +729,54 @@ namespace EkranCastUsb
             ht = Interlocked.Read(ref hata);
             long dCs = cs - sonCozmeSayi;
             double cozmeMs = dCs > 0 ? (ct - sonCozmeTik) * 1000.0 / Stopwatch.Frequency / dCs : 0;
+            // İşlemci: bu süreç (tüm iş parçacıkları), tüm çekirdeklerin yüzdesi
+            int islemci = -1;
+            try
+            {
+                buSurec.Refresh();
+                TimeSpan z = buSurec.TotalProcessorTime;
+                long t = saat.ElapsedTicks;
+                if (sonIslemciTik > 0 && t > sonIslemciTik)
+                {
+                    double gecen = (t - sonIslemciTik) / (double)Stopwatch.Frequency;
+                    islemci = (int)Math.Round((z - sonIslemciZamani).TotalSeconds / gecen / Environment.ProcessorCount * 100);
+                    islemci = Math.Max(0, Math.Min(100, islemci));
+                }
+                sonIslemciZamani = z;
+                sonIslemciTik = t;
+            }
+            catch
+            {
+            }
+            long gelen = al - sonAlinan, gosterilenSn = gs - sonGosterilen;
+            double mbit = (by - sonBayt) * 8 / 1e6;
+            long dalga = bs > 0 ? bt / bs / 1000 : 0;
+            string baglantiAdi = adres.Usb ? "USB kablo" : "Wi-Fi " + adres.Host;
             string satir = string.Format(
                 "alınan {0}/sn  çözülen {1}/sn  gösterilen {2}/sn\n" +
                 "veri {3:0.0} Mbit/sn  çözme {4:0.0} ms  birikme {5} ms  gidiş-dönüş {6} ms\n" +
                 "ekran yetişmedi (atılan) {7}  anahtar bekleme {8}  hata {9}\n" +
-                "{10}  {11}",
-                al - sonAlinan, cz - sonCozulen, gs - sonGosterilen,
-                (by - sonBayt) * 8 / 1e6, cozmeMs, bs > 0 ? bt / bs / 1000 : 0, baglanti.GidisDonusMs,
+                "{10}  {11}  işlemci {12}",
+                gelen, cz - sonCozulen, gosterilenSn,
+                mbit, cozmeMs, dalga, baglanti.GidisDonusMs,
                 at, atl, ht,
-                adres.Usb ? "USB kablo" : "Wi-Fi " + adres.Host,
-                bit != null ? bit.PixelWidth + "x" + bit.PixelHeight : "-");
-            olcumYazi.Text = satir;
+                baglantiAdi,
+                bit != null ? bit.PixelWidth + "x" + bit.PixelHeight : "-",
+                islemci >= 0 ? "%" + islemci : "-");
+            if (olcumKutu.Visibility == Visibility.Visible)
+            {
+                OlcumKutulari.Kutu[] kutular = OlcumKutulari.Hesapla(baglantiAdi, gelen, gosterilenSn, mbit,
+                    baglanti.GidisDonusMs, dalga, cozmeMs, at + atl, ht, islemci);
+                for (int i = 0; i < kutular.Length && i < kartDeger.Length; i++)
+                {
+                    kartDeger[i].Text = kutular[i].Deger;
+                    kartDeger[i].Foreground = kutular[i].Seviye == 2 ? new SolidColorBrush(Color.FromRgb(252, 165, 165))
+                        : kutular[i].Seviye == 1 ? new SolidColorBrush(Color.FromRgb(253, 230, 138)) : Brushes.White;
+                }
+                kartBilgi.Text = "Windows H.264 çözücü · ekran kartıyla çizim · " +
+                                 (bit != null ? bit.PixelWidth + "×" + bit.PixelHeight : "görüntü yok");
+                kartNot.Text = OlcumKutulari.DurgunEkran(gelen, mbit) ? "Ekran durgun: tablet az kare gönderir, bu normaldir." : "";
+            }
             if (++olcumKayitSayaci >= 15 && goruntuVar)
             {
                 olcumKayitSayaci = 0;
